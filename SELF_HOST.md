@@ -253,7 +253,9 @@ The older option, `peachy daemon` from [peachy-go](https://github.com/collinjack
 The shared Com Tower posts a short video of the turn that just ended with each ping (the
 "newscast"). It comes from a separate service that isn't part of this repo and only answers the
 shared bot, so a self-hosted Com Tower sends its usual image instead. To get videos on your own,
-point `REEL_URL` at any service that speaks this contract:
+point `REEL_URL` at any service that speaks this contract. Off Google Cloud the bot sends only the
+bearer token, so a service on your own machine works for local testing too
+(`REEL_URL=http://127.0.0.1:8090/reel REEL_TOKEN=dev`):
 
 ```
 POST $REEL_URL
