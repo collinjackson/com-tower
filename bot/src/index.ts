@@ -13,7 +13,8 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { createOwnership, type Ownership, type LeaseStore } from './ownership.js';
 import { parseTurnStats, recordTurnStats, type TurnStats } from './stats.js';
 import { fetchStrategyNote } from './strategy-note.js';
-import { failWhale, fetchRecap, fetchReel, NO_REEL, reelConfig, rememberCaptions } from './reel.js';
+import { failWhale, fetchRecap, fetchReel, NO_REEL, probeRecap, RECAP_BUSY, reelConfig, rememberCaptions } from './reel.js';
+import { extractGameIdFromArg, parseRecapArgs, RECAP_NEW_GAMES_PER_DAY, takeRecapQuota, type RecapQuota } from './recap.js';
 import { commandName, setAnalyticsPlatform, track } from './analytics.js';
 import { languageList, languageOf, languagesOf, parseLanguage } from './language.js';
 import { SendRetries, sameTurn } from './retry.js';
@@ -1370,16 +1371,6 @@ async function sendSignal(recipient: Subscriber, payload: RenderPayload, patchId
 
 // ── Signal slash-command bot ─────────────────────────────────────────────────
 
-function extractGameIdFromArg(arg?: string): string | null {
-  if (!arg) return null;
-  const urlMatch = arg.match(/games_id=(\d+)/);
-  if (urlMatch) return urlMatch[1];
-  const ctMatch = arg.match(/\/game\/(\d+)/);
-  if (ctMatch) return ctMatch[1];
-  if (/^\d{5,8}$/.test(arg.trim())) return arg.trim();
-  return null;
-}
-
 /** Low-level group send to the bridge (v2/send), with optional ACI mentions and one attachment. */
 async function sendGroupRaw(
   groupId: string,
@@ -1480,7 +1471,8 @@ const HELP_TEXT =
   '/status              — current state\n' +
   '/sync                — check AWBW now and post if we missed a turn\n' +
   '/reel                — record the last turn\'s video again and post it (after a fix)\n' +
-  '/recap               — the game so far in its biggest moments, as one video (a few minutes)\n' +
+  '/recap [game] [fresh] — the game so far in its biggest moments, as one video (a few minutes);\n' +
+  '                       name any AWBW game (link or id) to recap that one instead\n' +
   '/stop                — stop watching (mod)\n' +
   '/ping                — connectivity check';
 
@@ -1687,6 +1679,14 @@ async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
     void syncGroupGameIfTurnChanged(groupId, gameId, '/game bind').catch((e) =>
       console.error('[gg] /game sync failed', e)
     );
+    return;
+  }
+
+  // The game so far as one video of its biggest moments (2026-11-27). Takes a few minutes; it posts
+  // when it's ready, and the group can carry on meanwhile. Any game can be named (2026-11-28), so it
+  // works with no game watched.
+  if (cmd === '/recap') {
+    await handleRecap({ group: groupId }, (t, a) => sendGroupRaw(groupId, t, undefined, a), args, gg);
     return;
   }
 
@@ -1989,18 +1989,6 @@ async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
     return;
   }
 
-  // The game so far as one video of its biggest moments (2026-11-27). Takes a few minutes; it posts
-  // when it's ready, and the group can carry on meanwhile.
-  if (cmd === '/recap') {
-    if (!reelConfig()) {
-      await reply('Videos are off on this Com Tower.');
-      return;
-    }
-    await reply('🎞️ Cutting the highlights of the game so far. It takes a few minutes; I\'ll post it here.');
-    void postRecap(groupId, gg.gameId, gg, { fresh: args[0] === 'fresh', over: gg.status === 'ended' });
-    return;
-  }
-
   if (cmd === '/stop' || cmd === '/unwatch') {
     if (!isGgMod(gg, senderAci)) {
       await reply('Only a mod can stop watching.');
@@ -2021,6 +2009,7 @@ const DM_HELP =
   '/stats <awbw link or game id> [metric] [log]\n' +
   '     — chart the game (armyValue, unitValue, funds, income, properties, unitCount)\n' +
   '/turntime <awbw link or game id> — how long each player takes per turn\n' +
+  '/recap <awbw link or game id> [fresh] — the game in its biggest moments, as one video\n' +
   '/ping — connectivity check\n' +
   '\n' +
   'Everything else lives in a group chat: add Com Tower there and run /game <link>.';
@@ -2057,6 +2046,10 @@ async function handleDmCommand(env: any, text: string): Promise<void> {
       return;
     }
     await sendDirect(to, chart.caption, chart.attachment);
+    return;
+  }
+  if (cmd === '/recap') {
+    await handleRecap({ dm: to }, (t, a) => sendDirect(to, t, a), args);
     return;
   }
   if (cmd === '/turntime' || cmd === '/clock' || cmd === '/thinktime') {
@@ -2190,21 +2183,92 @@ function stopGGSocket(groupId: string, reason: string) {
 /** Announce the end of a watched game to the group, mark it ended, and stop watching.
  *  Safe to call from both detection paths (page check + websocket) — the status guard
  *  keeps a second detection from re-announcing. */
-/** Posts the game's highlight recap (fetchRecap) to the group: on /recap, and when a watched game
+type Attachment = { dataB64: string; contentType: string; filename: string };
+type RecapSend = (text: string, attachment?: Attachment) => Promise<unknown>;
+
+/** Posts a game's highlight recap (fetchRecap) to a group or DM: on /recap, and when a watched game
  *  ends. Runs in the background (a recap takes minutes); `quiet` sends nothing when there's no recap. */
-async function postRecap(groupId: string, gameId: string, gg: GroupGame | undefined, opts: { over?: boolean; result?: string; fresh?: boolean; quiet?: boolean } = {}) {
+async function postRecap(where: { group?: string; dm?: string }, send: RecapSend, gameId: string,
+  opts: { languages?: Record<string, string>; over?: boolean; result?: string; fresh?: boolean; quiet?: boolean; named?: boolean } = {}) {
   const t0 = Date.now();
-  const r = await fetchRecap(gameId, { languages: languagesOf(gg?.players), result: opts.result, over: opts.over, fresh: opts.fresh });
-  void track('recap', { group: groupId }, { gameId, auto: !!opts.quiet, over: !!opts.over, result: !r ? 'failed' : r === NO_REEL ? 'nothing yet' : 'sent',
+  const r = await fetchRecap(gameId, { languages: opts.languages, result: opts.result, over: opts.over, fresh: opts.fresh });
+  void track('recap', where, { gameId, auto: !!opts.quiet, over: !!opts.over, named: !!opts.named,
+    result: !r ? 'failed' : r === NO_REEL ? 'nothing yet' : r === RECAP_BUSY ? 'busy' : 'sent',
     seconds: Math.round((Date.now() - t0) / 1000) });
-  if (!r || r === NO_REEL) {
+  if (!r || r === NO_REEL || r === RECAP_BUSY) {
     if (!opts.quiet)
-      await sendGroupRaw(groupId, r === NO_REEL ? 'Nothing to recap yet: no turn has finished.' : "Couldn't cut the recap this time. Try /recap again later.")
-        .catch(() => {});
+      await send(r === NO_REEL ? `Nothing to recap yet in game ${gameId}: no turn has finished.`
+        : r === RECAP_BUSY ? 'The recap service is busy fetching another game from AWBW. Try /recap again in a few minutes.'
+        : "Couldn't cut the recap this time. Try /recap again later (turns already fetched are kept).").catch(() => {});
     return;
   }
-  await sendGroupRaw(groupId, `🎞️ ${opts.over ? 'The game' : 'The game so far'}, in its biggest moments: ${gameLink(gameId)}`, undefined,
+  await send(`🎞️ ${opts.over ? 'The game' : 'The game so far'}, in its biggest moments: ${gameLink(gameId)}`,
     { dataB64: r.dataB64, contentType: r.contentType, filename: r.filename }).catch((e) => console.error('[gg] recap send failed', e));
+}
+
+/** Counts a new (not archived) game against the chat's daily recap cap, in a transaction so two
+ *  /recaps at once can't both take the last one. */
+async function takeRecapSlot(key: string, gameId: string): Promise<{ ok: boolean; used: number }> {
+  const ref = getFirestore().collection('recapQuota').doc(groupDocId(key));
+  return getFirestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const r = takeRecapQuota(snap.exists ? (snap.data() as RecapQuota) : undefined, gameId);
+    if (r.ok) tx.set(ref, r.quota);
+    return { ok: r.ok, used: r.used };
+  });
+}
+
+/** /recap [game] [fresh]: the watched game by default, else the game named (a link or id), in a
+ *  group or a DM. A named game the reel service hasn't archived is pulled from AWBW first, which is
+ *  slow and capped per chat per day; finished games come out whole, ending on their result. */
+async function handleRecap(where: { group?: string; dm?: string }, send: RecapSend, args: string[], gg?: GroupGame): Promise<void> {
+  const reply = (t: string) => send(t).catch(() => undefined);
+  if (!reelConfig()) {
+    await reply('Videos are off on this Com Tower.');
+    return;
+  }
+  const p = parseRecapArgs(args);
+  if (p.error) {
+    await reply(`Usage: /recap [AWBW game link or id] [fresh] ("${p.error}" isn't a game).`);
+    return;
+  }
+  if (gg?.gameId && (!p.gameId || p.gameId === gg.gameId)) {
+    await reply('🎞️ Cutting the highlights of the game so far. It takes a few minutes; I\'ll post it here.');
+    void postRecap(where, send, gg.gameId, { languages: languagesOf(gg.players), fresh: p.fresh, over: gg.status === 'ended' });
+    return;
+  }
+  if (!p.gameId) {
+    await reply('Which game? /recap <AWBW game link or id> (or run /game <link> to watch one here).');
+    return;
+  }
+  const gameId = p.gameId;
+  const [end, probe] = await Promise.all([fetchGameEndInfo(gameId), probeRecap(gameId)]);
+  const over = end.ended || !!probe?.complete;
+  const fetching = !probe?.complete;
+  let used = 0;
+  if (fetching) {
+    const slot = await takeRecapSlot(where.group ? where.group : `dm:${where.dm}`, gameId).catch((e) => {
+      console.error('[recap] quota failed', e);
+      return undefined;
+    });
+    if (!slot) {
+      await reply("Couldn't check today's recap allowance. Try again in a minute.");
+      return;
+    }
+    if (!slot.ok) {
+      await reply(`That's ${RECAP_NEW_GAMES_PER_DAY} new games recapped here today, the daily limit: each one is fetched ` +
+        'turn by turn from AWBW, which is volunteer-run. Games already recapped are free; try a new one tomorrow.');
+      return;
+    }
+    used = slot.used;
+  }
+  const what = over ? `game ${gameId}` : `game ${gameId} so far`;
+  await reply(fetching
+    ? `⏳ I haven't got game ${gameId} on file yet, so I'll fetch its turns from AWBW first, gently, then cut the highlights of ${what}. ` +
+      `That can take 10 minutes or more${probe?.busy ? ' (another game is being fetched now, so this one waits its turn)' : ''}; I'll post it here. ` +
+      `New games recapped here today: ${used} of ${RECAP_NEW_GAMES_PER_DAY}.`
+    : `🎞️ Cutting the highlights of ${what}. It takes a few minutes; I'll post it here.`);
+  void postRecap(where, send, gameId, { over, result: over ? end.message : undefined, fresh: p.fresh, named: true });
 }
 
 async function announceGameEnded(
@@ -2238,7 +2302,9 @@ async function announceGameEnded(
     (e) => console.error('[gg] end-of-game announce failed', e)
   );
   // Then the game's highlight recap, ending on its result (a game that ended while watched).
-  if (status !== 'stopped' && reelConfig()) void postRecap(groupId, gameId, gg, { over: true, result: message, quiet: true });
+  if (status !== 'stopped' && reelConfig())
+    void postRecap({ group: groupId }, (t, a) => sendGroupRaw(groupId, t, undefined, a), gameId,
+      { languages: languagesOf(gg?.players), over: true, result: message, quiet: true });
 }
 
 function startGroupGameSocket(groupId: string, gameId: string) {

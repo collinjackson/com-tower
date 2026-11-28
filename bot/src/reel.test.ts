@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { failWhale, fetchRecap, fetchReel, NO_REEL, reelConfig, rememberCaptions } from './reel.ts';
+import { failWhale, fetchRecap, fetchReel, NO_REEL, probeRecap, RECAP_BUSY, reelConfig, rememberCaptions } from './reel.ts';
 
 test('off without a URL', async () => {
   assert.equal(reelConfig({}), null);
@@ -114,4 +114,16 @@ test('a recap comes from /recap beside the reel URL, with the result and the gam
   const ok = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
   assert.equal(await fetchRecap(1, {}, { url: 'http://x/reel' }, ok({ error: 'no finished turn found' })), NO_REEL);
   assert.equal(await fetchRecap(1, {}, { url: 'http://x/reel' }, ok({}, 504)), null);
+});
+
+test('a busy service says so, and a probe asks what the archive has without a recap', async () => {
+  const ok = (body: unknown) => (async (u: string, init: RequestInit) => {
+    if (String(u).includes('metadata.google.internal')) throw new Error('not on GCP');
+    if (init?.body) assert.equal(JSON.parse(init.body as string).probe ?? null, (body as any).archived !== undefined ? true : null);
+    return new Response(JSON.stringify(body));
+  }) as unknown as typeof fetch;
+  assert.equal(await fetchRecap(1, {}, { url: 'http://x/reel' }, ok({ error: 'busy' })), RECAP_BUSY);
+  assert.deepEqual(await probeRecap(1, { url: 'http://x/reel' }, ok({ archived: 123, complete: false, busy: true })),
+    { archived: 123, complete: false, busy: true });
+  assert.equal(await probeRecap(1, null), null);
 });

@@ -133,7 +133,7 @@ export const DISCORD_COMMANDS: readonly CmdSpec[] = [
   { name: 'status', description: 'What Com Tower is watching here' },
   { name: 'sync', description: 'Check AWBW now and post a missed turn' },
   { name: 'reel', description: "Record the last turn's video again and post it" },
-  { name: 'recap', description: 'The game so far in its biggest moments, as one video', options: [{ name: 'fresh', description: 'Cut it again from scratch', kind: 'flag', word: 'fresh' }] },
+  { name: 'recap', description: 'The game so far in its biggest moments, as one video', dm: true, options: [{ name: 'game', description: 'Any AWBW game (link or id): the watched one if left out', kind: 'text' }, { name: 'fresh', description: 'Cut it again from scratch', kind: 'flag', word: 'fresh' }] },
   { name: 'stop', description: 'Stop watching (mod)' },
   { name: 'ping', description: 'Check that Com Tower hears you', dm: true },
   { name: 'help', description: 'All commands', dm: true },

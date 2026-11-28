@@ -102,6 +102,9 @@ export async function fetchReel(
   }
 }
 
+/** The service is pulling another game's turns from AWBW (one at a time), so this recap waited and gave up. */
+export const RECAP_BUSY = 'busy' as const;
+
 /** A recap takes minutes to cut (every turn's storyboard, then a clip per moment), so it waits up to 14. */
 export const RECAP_TIMEOUT_MS = 14 * 60_000;
 
@@ -114,7 +117,7 @@ export async function fetchRecap(
   config = reelConfig(),
   fetchImpl: typeof fetch = fetch,
   timeoutMs = RECAP_TIMEOUT_MS,
-): Promise<Reel | typeof NO_REEL | null> {
+): Promise<Reel | typeof NO_REEL | typeof RECAP_BUSY | null> {
   if (!config) return null;
   try {
     const url = new URL('/recap', config.url).toString();
@@ -139,12 +142,41 @@ export async function fetchRecap(
     const data = (await res.json()) as { video?: string; contentType?: string; filename?: string; error?: string; captions?: unknown };
     if (typeof data?.video !== 'string' || !data.video) {
       if (data?.error) console.warn(`Recap skipped for game ${gameId}: ${data.error}`);
-      return NO_REEL;
+      return data?.error === 'busy' ? RECAP_BUSY : NO_REEL;
     }
     const captions = Array.isArray(data.captions) ? data.captions.filter((c): c is string => typeof c === 'string') : [];
     return { dataB64: data.video, contentType: data.contentType || 'video/mp4', filename: data.filename || `recap-${gameId}.mp4`, captions };
   } catch (err) {
     console.warn(`Recap failed for game ${gameId}:`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+/** What the reel service has of a game, without asking AWBW: `complete` when the whole finished game
+ *  is in its archive (a recap of it is quick and costs AWBW nothing), `archived` its turns so far,
+ *  `busy` when another recap is pulling a game from AWBW. null: no service, or it didn't answer. */
+export async function probeRecap(
+  gameId: string | number,
+  config = reelConfig(),
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ archived: number; complete: boolean; busy: boolean } | null> {
+  if (!config) return null;
+  try {
+    const id = await identityToken(new URL(config.url).origin, fetchImpl);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (id) headers.Authorization = `Bearer ${id}`;
+    if (config.token) {
+      headers['X-Reel-Token'] = config.token;
+      if (!id) headers.Authorization = `Bearer ${config.token}`;
+    }
+    const res = await fetchImpl(new URL('/recap', config.url).toString(), {
+      method: 'POST', headers, body: JSON.stringify({ gameId: Number(gameId), probe: true }), signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) return null;
+    const d = (await res.json()) as { archived?: unknown; complete?: unknown; busy?: unknown };
+    return { archived: Number(d?.archived) || 0, complete: d?.complete === true, busy: d?.busy === true };
+  } catch (err) {
+    console.warn(`Recap probe failed for game ${gameId}:`, err instanceof Error ? err.message : err);
     return null;
   }
 }

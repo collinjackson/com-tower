@@ -50,7 +50,7 @@ Send `/help` in the group for the full command list.
 | `/status` | anyone | Current watch state |
 | `/sync` | anyone | Check AWBW now; post if a turn was missed |
 | `/reel` | anyone | Record the last turn's video again and post it |
-| `/recap` | anyone | The game so far in its biggest moments, as one video |
+| `/recap [game] [fresh]` | anyone | The game so far in its biggest moments, as one video. Name any AWBW game (link or id) to recap that one, watched or not, in a group or a DM; a game Com Tower hasn't seen is fetched from AWBW first (slower, 3 new games a day per chat) |
 | `/language [lang\|off]` | anyone | List everyone's caption language, or set yours (after `/iam`) |
 | `/turntime` | anyone | How long each player takes per turn |
 | `/stop` | mod | Stop watching |

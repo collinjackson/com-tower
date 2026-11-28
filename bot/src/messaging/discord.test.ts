@@ -90,6 +90,7 @@ test('a slash command reads as the text command, with user options as mentions',
   assert.equal(stats('999'), '/stats funds log');
   assert.equal(stats(null), '/stats 123 funds log');
   assert.equal(commandText(fakeInteraction({ commandName: 'recap', options: { data: [{ name: 'fresh', type: 5, value: false }] } }).i).text, '/recap');
+  assert.equal(commandText(fakeInteraction({ commandName: 'recap', options: { data: [{ name: 'fresh', type: 5, value: true }, { name: 'game', type: 3, value: '1548776' }] } }).i).text, '/recap 1548776 fresh');
 });
 
 test('mentions become <@id> and only those people may be pinged', () => {

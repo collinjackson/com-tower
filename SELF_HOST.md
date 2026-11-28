@@ -298,6 +298,20 @@ POST /recap   {"gameId": 1766972, "languages": {...}, "result": "Red wins", "ove
 from `/recap fresh`. Com Tower waits up to 14 minutes. No `video` means nothing to recap yet; a
 service without `/recap` just means no recaps.
 
+`/recap <game>` names any game, watched or not (in a group or a DM). Com Tower first asks what the
+service already has, which must cost AWBW nothing:
+
+```
+POST /recap   {"gameId": 1548776, "probe": true}
+-> 200 {"archived": 123, "complete": false, "busy": false}
+```
+
+`complete` means the whole finished game is on file, so the recap is free. Otherwise the game counts
+against the chat's daily allowance (3 new games, in Firestore `recapQuota`), and the user is told it
+will take longer. A service should fetch each turn from AWBW once and one game at a time: answer
+`{"error": "busy"}` when another recap is pulling a game and waiting has taken too long. A service
+without the probe is treated as having nothing on file.
+
 [libaw](https://github.com/collinjackson/libaw) has the pieces for a basic service: an AWBW
 replay checker that turns a turn into a storyboard, and a browser replay player with a camera that
 follows the action and ghost input, which its `web/capture.mjs` records to a GIF.
