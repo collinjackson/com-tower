@@ -19,6 +19,7 @@
  * metadata server), so the service can stay private to this worker's account; elsewhere the
  * bearer token alone is sent.
  */
+import { Agent } from 'undici';
 export type Reel = { dataB64: string; contentType: string; filename: string; captions: string[] };
 
 /** The service answered but had no reel to give (nothing to record yet). */
@@ -108,6 +109,11 @@ export const RECAP_BUSY = 'busy' as const;
 /** A recap takes minutes to cut (every turn's storyboard, then a clip per moment), so it waits up to 14. */
 export const RECAP_TIMEOUT_MS = 14 * 60_000;
 
+// Node's fetch drops a response whose headers take over 5 minutes (undici's headersTimeout),
+// whatever the request's own signal says, and the service only answers once the whole video is
+// cut: a 12-player recap (about 7 minutes) always failed with "fetch failed" (2026-11-29).
+const recapDispatcher = new Agent({ headersTimeout: RECAP_TIMEOUT_MS, bodyTimeout: RECAP_TIMEOUT_MS });
+
 /** The game so far (or the whole game, `over`) as one video of its biggest moments, from the reel
  *  service's /recap (beside REEL_URL; see SELF_HOST.md). `result` ("A and B win") ends it on a card.
  *  NO_REEL: nothing to recap yet; null: a failure. */
@@ -137,7 +143,8 @@ export async function fetchRecap(
         // The opening card's title (the game's name), and the soundtrack: effects on, CC0 music by default.
         mapName: opts.title || undefined, sound: opts.sound, music: opts.music }),
       signal: AbortSignal.timeout(timeoutMs),
-    });
+      dispatcher: recapDispatcher,
+    } as RequestInit);
     if (!res.ok) {
       console.warn(`Recap failed for game ${gameId}: ${res.status}`);
       return null;
