@@ -2191,7 +2191,8 @@ type RecapSend = (text: string, attachment?: Attachment) => Promise<unknown>;
 async function postRecap(where: { group?: string; dm?: string }, send: RecapSend, gameId: string,
   opts: { languages?: Record<string, string>; over?: boolean; result?: string; fresh?: boolean; quiet?: boolean; named?: boolean } = {}) {
   const t0 = Date.now();
-  const r = await fetchRecap(gameId, { languages: opts.languages, result: opts.result, over: opts.over, fresh: opts.fresh });
+  const title = await loadGameName(gameId).catch(() => undefined);
+  const r = await fetchRecap(gameId, { languages: opts.languages, result: opts.result, over: opts.over, fresh: opts.fresh, title });
   void track('recap', where, { gameId, auto: !!opts.quiet, over: !!opts.over, named: !!opts.named,
     result: !r ? 'failed' : r === NO_REEL ? 'nothing yet' : r === RECAP_BUSY ? 'busy' : 'sent',
     seconds: Math.round((Date.now() - t0) / 1000) });

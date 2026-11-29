@@ -113,7 +113,8 @@ export const RECAP_TIMEOUT_MS = 14 * 60_000;
  *  NO_REEL: nothing to recap yet; null: a failure. */
 export async function fetchRecap(
   gameId: string | number,
-  opts: { languages?: Record<string, string>; toMove?: string; result?: string; over?: boolean; fresh?: boolean },
+  opts: { languages?: Record<string, string>; toMove?: string; result?: string; over?: boolean; fresh?: boolean; title?: string;
+    sound?: boolean; music?: 'cc0' | 'awbw_music_player' | 'none' },
   config = reelConfig(),
   fetchImpl: typeof fetch = fetch,
   timeoutMs = RECAP_TIMEOUT_MS,
@@ -132,7 +133,9 @@ export async function fetchRecap(
       method: 'POST',
       headers,
       body: JSON.stringify({ gameId: Number(gameId), languages: opts.languages, toMove: opts.languages ? opts.toMove : undefined,
-        result: opts.result || undefined, over: opts.over || undefined, fresh: opts.fresh || undefined }),
+        result: opts.result || undefined, over: opts.over || undefined, fresh: opts.fresh || undefined,
+        // The opening card's title (the game's name), and the soundtrack: effects on, CC0 music by default.
+        mapName: opts.title || undefined, sound: opts.sound, music: opts.music }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
