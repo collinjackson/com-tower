@@ -20,7 +20,10 @@ function tabCenter() {
 // and written to the CSS variable before the inbound animation class is applied.
 type Flight = null | 'out' | 'pre-in' | 'in';
 
-export function FieldOrders({ children }: { children: React.ReactNode }) {
+/** `photos` are pinned over the memo (example notifications). They ride in the same animated
+ *  wrapper so they file away with it, but sit outside the envelope's box so it doesn't grow to
+ *  hold them when they stack below the memo on narrow screens. */
+export function FieldOrders({ children, photos }: { children: React.ReactNode; photos?: React.ReactNode }) {
   // null until localStorage has been read: rendering either state before then would flash
   // the memo at people who dismissed it, or the tab at people who didn't.
   const [dismissed, setDismissed] = useState<boolean | null>(null);
@@ -134,7 +137,12 @@ export function FieldOrders({ children }: { children: React.ReactNode }) {
 
   if (dismissed === null) {
     // Holds the memo's layout so nothing jumps once we know which way to render.
-    return <div className="invisible">{children}</div>;
+    return (
+      <div className="invisible w-full max-w-xl">
+        {children}
+        {photos}
+      </div>
+    );
   }
 
   // The memo stays mounted through the outbound flight, then hands over to the tab.
@@ -157,6 +165,7 @@ export function FieldOrders({ children }: { children: React.ReactNode }) {
             pointerEvents: flight ? 'none' : undefined,
           }}
         >
+          <div className="relative">
           {/* The envelope the orders arrived in, sitting behind and slightly askew so only its
               edges show. Inside the animated wrapper, so it folds away with the memo rather
               than being left behind on the desk. */}
@@ -175,6 +184,8 @@ export function FieldOrders({ children }: { children: React.ReactNode }) {
             ✕
           </button>
           {children}
+          </div>
+          {photos}
         </div>
       )}
 

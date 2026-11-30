@@ -4,6 +4,7 @@
 
 import { DashRule } from './components/DashRule';
 import { FieldOrders } from './components/FieldOrders';
+import { Snapshots } from './components/Snapshots';
 
 const SELF_HOST_GUIDE =
   'https://github.com/collinjackson/com-tower/blob/main/SELF_HOST.md';
@@ -39,6 +40,7 @@ const COMMANDS: Array<[string, string]> = [
   ['/game <link>', 'bind this chat to an AWBW game (mod)'],
   ['/iam <awbw_name>', 'get an @ping on your turn (optional)'],
   ['/setplayer @x <name>', '@ping a member on their turn (mod)'],
+  ['/recap [game]', 'the game so far in its biggest moments, as one video; or name any AWBW game'],
   ['/stop', 'stand down (mod)'],
   ['/help', 'see full list of commands'],
 ];
@@ -62,10 +64,12 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 export default function Home() {
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 sm:px-8 py-16 text-[#43371f]">
+    <div className="min-h-screen flex items-center justify-center overflow-x-clip px-4 sm:px-8 py-16 text-[#43371f]">
+      {/* overflow-x-clip: the envelope peeks out past the memo's right edge, which at phone
+          width would otherwise widen the page by a few pixels. */}
       {/* The memo — one typewriter size, uniform kerning; rules are whole runs of typed hyphens.
           Dismissible: filing it away clears the view down to the console gallery below. */}
-      <FieldOrders>
+      <FieldOrders photos={<Snapshots />}>
       <main className="ct-paper relative w-full max-w-xl rounded-[2px] overflow-hidden font-mono text-[13px] leading-[1.65]">
         <div className="px-6 sm:px-9 py-7">
           {/* letterhead + memo header block */}

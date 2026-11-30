@@ -175,3 +175,132 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .ct-file-out, .ct-file-in { animation: none; }
 }
+
+/* ── Instant photos of example notifications ─────────────────────────────────────────────
+   Clipped over the memo: a white card with the deep bottom border, holding a phone screen
+   that was "photographed" — real HTML text under a sepia filter, a faded vignette and grain. */
+.ct-polaroid {
+  background: linear-gradient(170deg, #f7f2e6 0%, #ede5d2 100%);
+  padding: 7px 7px 0;
+  border-radius: 2px;
+  box-shadow:
+    0 14px 26px -12px rgba(0, 0, 0, 0.7),
+    0 2px 4px rgba(0, 0, 0, 0.25),
+    inset 0 0 0 1px rgba(120, 100, 60, 0.12);
+  /* No `position` here: it would outrank Tailwind's lg:absolute (see .ct-envelope). */
+  transition: transform 220ms cubic-bezier(0.2, 0.7, 0.3, 1), rotate 220ms cubic-bezier(0.2, 0.7, 0.3, 1), box-shadow 220ms ease;
+}
+.ct-polaroid:hover {
+  rotate: 0deg;
+  transform: translateY(-4px) scale(1.04);
+  box-shadow: 0 22px 34px -14px rgba(0, 0, 0, 0.75), 0 2px 4px rgba(0, 0, 0, 0.25);
+  z-index: 20;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ct-polaroid { transition: none; }
+  .ct-polaroid:hover { transform: none; rotate: revert-layer; }
+}
+/* A bit of tape holding each print to the memo. */
+.ct-polaroid::before {
+  content: "";
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  width: 54px;
+  height: 18px;
+  transform: translateX(-50%) rotate(-4deg);
+  background: rgba(236, 226, 196, 0.62);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+
+.ct-photo {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
+  background: #1c1a17;
+  /* Modern phone colors, aged into a 1950s print. */
+  filter: sepia(1) saturate(1.15) contrast(0.95) brightness(0.93);
+}
+/* Vignette and silver grain over the shot. */
+.ct-photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 110% at 50% 45%, transparent 55%, rgba(30, 20, 5, 0.45) 100%),
+    url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='120'%20height='120'%3E%3Cfilter%20id='n'%3E%3CfeTurbulence%20type='fractalNoise'%20baseFrequency='1.1'%20numOctaves='2'%20stitchTiles='stitch'/%3E%3C/filter%3E%3Crect%20width='100%25'%20height='100%25'%20filter='url(%23n)'%20opacity='0.5'/%3E%3C/svg%3E");
+  mix-blend-mode: multiply;
+  opacity: 0.55;
+}
+
+/* The phone screen, cropped close: a chat header and one incoming message. */
+.ct-phone {
+  position: absolute;
+  inset: 9% 8% -6%;
+  border-radius: 14px 14px 0 0;
+  background: #f4f6fa;
+  border: 3px solid #26282c;
+  border-bottom: 0;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  color: #1b1d21;
+  overflow: hidden;
+}
+.ct-phone-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  font-size: 9px;
+  background: #e3e7ee;
+  border-bottom: 1px solid #cfd5df;
+}
+.ct-phone-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: #3a76f0;
+  color: #fff;
+  font-size: 6.5px;
+  font-weight: 700;
+}
+.ct-msg {
+  margin: 7px 6px 0;
+  padding: 6px 7px 4px;
+  border-radius: 11px 11px 11px 3px;
+  background: #ffffff;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.12);
+  font-size: 9.5px;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
+}
+.ct-msg-link { color: #2c62d8; text-decoration: underline; text-underline-offset: 1px; }
+.ct-msg-time { display: block; margin-top: 2px; text-align: right; font-size: 7px; color: #6b7280; }
+.ct-redact {
+  display: inline-block;
+  height: 0.95em;
+  vertical-align: -0.12em;
+  background: #15130f;
+  border-radius: 1px;
+  transform: rotate(-0.6deg);
+}
+
+/* The deep bottom border, written on in pencil. */
+.ct-caption {
+  height: 2.6rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  line-height: 1;
+  color: #3d3424;
+  transform: rotate(-1.5deg);
+}
+@media (min-width: 1024px) {
+  .ct-caption { height: 3rem; font-size: 21px; }
+  .ct-msg { font-size: 10.5px; }
+  .ct-phone-bar { font-size: 10px; }
+}
