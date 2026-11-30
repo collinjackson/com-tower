@@ -55,6 +55,8 @@ export const PEACHY_COMMANDS: ReadonlyArray<readonly [string, CommandOptions]> =
   ['turntime', { description: 'How long each player takes per turn', blanks: '[game]', worksInDm: true }],
   ['status', { description: "What Com Tower is watching here" }],
   ['sync', { description: 'Check AWBW now and post a missed turn' }],
+  ['reel', { description: "Record the last turn's video again and post it" }],
+  ['recap', { description: 'The game so far in its biggest moments, as one video', blanks: '[game] [fresh]', worksInDm: true }],
   ['stop', { description: 'Stop watching (mod)' }],
   ['ping', { description: 'Check that Com Tower hears you', worksInDm: true }],
   ['help', { description: 'All commands', worksInDm: true }],

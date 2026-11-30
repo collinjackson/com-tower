@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { FakePeachy } from '@peachysocial/bot/testing';
 // The leaf module, as .ts: tests run the sources directly.
 import { PEACHY_COMMANDS, PeachyBotBackend } from './peachy-bot.ts';
+import { DISCORD_COMMANDS } from './discord.ts';
 import type { IncomingItem, MessagingBackend } from './backend.ts';
 
 /** A backend on an in-memory Peachy. `answer` stands in for the bot: it gets each incoming
@@ -39,6 +40,12 @@ test("Com Tower's commands are in Peachy's command picker", async () => {
   const { peachy, backend } = await start();
   assert.deepEqual([...peachy.listedCommands].sort(), PEACHY_COMMANDS.map(([n]) => n).sort());
   assert.equal(backend.botId, 'comtower');
+});
+
+test("Peachy's command picker lists every command Discord's does", () => {
+  const peachy = PEACHY_COMMANDS.map(([n]) => n).sort();
+  const discord = DISCORD_COMMANDS.map((c) => c.name).sort();
+  assert.deepEqual(peachy, discord);
 });
 
 test('a command in a group arrives as a signal-cli envelope, and its reply goes to the thread and the chat', async () => {
