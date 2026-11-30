@@ -1,10 +1,10 @@
 // Example notifications as sepia instant photos resting on the field orders: each one a phone
-// screen showing a fun-mode message, in the bot's real wording (api/notify/render) with the
-// unit hologram it attaches. Names and game ids are redacted, as a censor would; no COs, and
-// no commentator lines. The screens are HTML under a sepia filter, so the text stays real text.
+// screen showing a turn ping as Com Tower sends it now, the turn's highlight reel with only the
+// game link for text (bot/src/index.ts buildMessage). The reels are stills, not animations, and
+// are cropped to the board, so no player names and no CO lines; the game id is redacted. The
+// screens are HTML under a sepia filter, so the text stays real text.
 
 import { Caveat } from 'next/font/google';
-import { holoPath, SHOWCASE_HOLOS } from '@/lib/holo-showcase';
 
 const hand = Caveat({ subsets: ['latin'], weight: ['500'] });
 
@@ -30,10 +30,9 @@ type Snap = {
   key: string;
   time: string;
   caption: string;
-  /** Which showcase hologram rides along, and how to describe it. */
-  holo: (typeof SHOWCASE_HOLOS)[number];
+  /** A still from the turn's highlight reel, in public/reels. */
+  still: string;
   alt: string;
-  body: React.ReactNode;
   /** Where it sits when the photos are clipped around the memo (wide screens). */
   place: string;
   /** Tilt, as a Tailwind rotate utility. */
@@ -42,64 +41,42 @@ type Snap = {
   wideOnly?: boolean;
 };
 
-const [osCopter, bmTank, geInfantry, ycArtillery] = SHOWCASE_HOLOS;
-
-// Fun mode's turn ping and reminder, as api/notify/render words them.
+// Stills from turn reels Com Tower posted, cropped to the board: no player names, no CO.
 const SNAPS: Snap[] = [
   {
-    key: 'copter',
+    key: 'move',
     time: '7:42 PM',
-    caption: 'Day 3 — your move',
-    holo: osCopter,
-    alt: 'Hologram of an Orange Star B-Copter',
-    body: (
-      <>
-        Day 3. <Redacted what="player name" />, you&rsquo;re up. <GameLink />
-      </>
-    ),
-    place: 'lg:-right-44 lg:top-2',
+    caption: 'the march on HQ',
+    still: '/reels/move.webp',
+    alt: 'Turn reel still: an infantry’s move path arrows toward an enemy building',
+    place: 'lg:-right-44 lg:top-6',
     tilt: 'rotate-3',
   },
   {
-    key: 'tank',
+    key: 'unload',
     time: '9:15 AM',
-    caption: 'still waiting…',
-    holo: bmTank,
-    alt: 'Hologram of a Blue Moon Md. Tank',
-    body: (
-      <>
-        ⏰ Still your move, <Redacted what="player name" /> — 1d 3h on the clock. <GameLink />
-      </>
-    ),
-    place: 'lg:-left-44 lg:top-16',
+    caption: 'dropped at the front',
+    still: '/reels/unload.webp',
+    alt: 'Turn reel still: a transport chooses Unload beside the water',
+    place: 'lg:-left-44 lg:top-20',
     tilt: '-rotate-3',
   },
   {
-    key: 'infantry',
+    key: 'capture',
     time: '6:03 PM',
-    caption: 'Day 14',
-    holo: geInfantry,
-    alt: 'Hologram of a Green Earth Infantry',
-    body: (
-      <>
-        Day 14. <Redacted what="player name" />, you&rsquo;re up. <GameLink />
-      </>
-    ),
-    place: 'lg:-right-40 lg:top-[21rem]',
+    caption: 'capture!',
+    still: '/reels/capture.webp',
+    alt: 'Turn reel still: an infantry’s action menu with Capture picked',
+    place: 'lg:-right-40 lg:top-[19rem]',
     tilt: '-rotate-2',
   },
   {
-    key: 'artillery',
+    key: 'ko',
     time: '11:58 PM',
-    caption: 'Day 22, last push',
-    holo: ycArtillery,
-    alt: 'Hologram of a Yellow Comet Artillery',
-    body: (
-      <>
-        Day 22. <Redacted what="player name" />, you&rsquo;re up. <GameLink />
-      </>
-    ),
-    place: 'lg:-left-40 lg:top-[24rem]',
+    caption: 'KO',
+    still: '/reels/ko.webp',
+    alt: 'Turn reel still: a unit destroyed, marked KO',
+    place: 'lg:-left-40 lg:top-[22rem]',
     tilt: 'rotate-2',
     wideOnly: true,
   },
@@ -125,10 +102,11 @@ export function Snapshots() {
                 <span className="font-semibold">Com Tower</span>
               </div>
               <div className="ct-msg">
-                {/* Served by api/holo, cached for a year, so visitors don't reach AWBW. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img className="ct-msg-img" src={holoPath(s.holo)} alt={s.alt} width={184} height={184} decoding="async" />
-                <p>{s.body}</p>
+                <img className="ct-msg-img" src={s.still} alt={s.alt} width={480} height={288} decoding="async" />
+                <p>
+                  <GameLink />
+                </p>
                 <span className="ct-msg-time">{s.time}</span>
               </div>
             </div>
