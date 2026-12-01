@@ -262,7 +262,7 @@ export class SlackBackend implements MessagingBackend {
   private helpNoteFor(text: string): string | undefined {
     const cmd = text.split(/\s+/, 1)[0].toLowerCase();
     if (['/game', '/iam', '/language', '/lang', '/setplayer', '/unsetplayer', '/forget', '/players', '/who', '/addmod',
-      '/removemod', '/fun', '/stats', '/turntime', '/clock', '/thinktime', '/remind', '/status', '/sync', '/catchup',
+      '/removemod', '/fun', '/notify', '/stats', '/turntime', '/clock', '/thinktime', '/remind', '/status', '/sync', '/catchup',
       '/reel', '/retry', '/recap', '/stop', '/unwatch', '/ping'].includes(cmd)) return undefined;
     return `\n\nOn Slack, type these after ${this.command} (${this.command} game <link>), or mention me: @Com Tower game <link>.`;
   }

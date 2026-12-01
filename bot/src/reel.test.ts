@@ -127,3 +127,26 @@ test('a busy service says so, and a probe asks what the archive has without a re
     { archived: 123, complete: false, busy: true });
   assert.equal(await probeRecap(1, null), null);
 });
+
+test('rememberCaptions keeps each line once (a combined reel repeats lines already remembered)', () => {
+  assert.deepEqual(rememberCaptions(['a', 'b'], ['b', 'c', 'c']), ['a', 'b', 'c']);
+});
+
+test('since asks for every turn from the last ping, waits longer, and takes an MP4 back', async () => {
+  let body: any;
+  let signalTimeout: AbortSignal | undefined;
+  const f = (async (u: string, init: RequestInit) => {
+    if (String(u).includes('metadata.google.internal')) throw new Error('not on GCP');
+    body = JSON.parse(String(init.body));
+    signalTimeout = init.signal ?? undefined;
+    return new Response(JSON.stringify({ video: 'AAAA', captions: ['x'] }));
+  }) as unknown as typeof fetch;
+  const r = await fetchReel(1771266, { day: 9, toMove: 'alice', since: { day: 8, player: 'alice' } }, { url: 'https://r/reel' }, f);
+  assert.deepEqual(body.since, { day: 8, player: 'alice' });
+  assert.equal(body.toMove, 'alice'); // the end card names the player to move, even without /language
+  assert.ok(signalTimeout);
+  assert.ok(r && r !== NO_REEL);
+  assert.equal(r.contentType, 'video/mp4');
+  assert.match(r.filename, /\.mp4$/);
+  assert.deepEqual(r.captions, ['x']);
+});

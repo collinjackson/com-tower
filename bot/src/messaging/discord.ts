@@ -122,7 +122,8 @@ export const DISCORD_COMMANDS: readonly CmdSpec[] = [
   { name: 'players', description: 'Show who plays whom' },
   { name: 'addmod', description: 'Make someone a mod (mod)', options: [member('The new mod')] },
   { name: 'removemod', description: 'Remove a mod (mod)', options: [member('The mod to remove')] },
-  { name: 'fun', description: 'Unit and CO image on turn pings (mod)', options: [{ name: 'state', description: 'on or off', kind: 'text', choices: ['on', 'off'] }] },
+  { name: 'fun', description: 'Turn highlight reels on turn pings (mod)', options: [{ name: 'state', description: 'on or off', kind: 'text', choices: ['on', 'off'] }] },
+  { name: 'notify', description: "Ping only named players' turns, or every turn (mod)", options: [{ name: 'which', description: 'named (default) or all', kind: 'text', choices: ['named', 'all'] }] },
   { name: 'remind', description: 'Nudge the player who sits on their turn (mod)', options: [{ name: 'after', description: '12h, 2d, off or default', kind: 'text' }] },
   { name: 'stats', description: 'Chart the game so far', dm: true, options: [
     dmGame,

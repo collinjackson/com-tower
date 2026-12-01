@@ -270,7 +270,8 @@ Content-Type: application/json
   "language": "Japanese",       // the player to move's /language
   "languages": {"alice": "Yoda"},  // every player's /language that isn't English (AWBW names)
   "toMove": "bob",              // the player to move
-  "fresh": true                 // record again even if cached (the /reel command)
+  "fresh": true,                // record again even if cached (the /reel command)
+  "since": {"day": 7, "player": "alice"}  // optional: the chat's last ping (see below)
 }
 ```
 
@@ -282,6 +283,14 @@ service finds itself (AWBW's replay data). Answer `200` with:
 ```
 
 `captions` (the lines the video shows) are remembered and sent back as `recent` next time.
+
+**Several turns (`since`).** A chat pings only named players' turns by default (`/notify`), so
+seats nobody claimed (bots) move without a ping. The next ping then sends `since`, the turn of the
+chat's last ping, and asks for every turn from that one through the last finished turn as one
+video, ending on `toMove`. Answer with the usual `gif`, or with `{"video": "<base64 MP4>",
+"contentType": "video/mp4", ...}`. A service that ignores `since` just sends the last turn. Com
+Tower waits up to 4 minutes for these, and asks for each skipped turn's reel as it ends (without
+posting it), so a service can cache them. Keep the video small enough to attach (Discord: 10 MB).
 An answer without `gif` (say `{"error": "no finished turn found"}` on day 1) means there was
 nothing to record: the ping goes out with no image. A non-2xx answer, an exception or a timeout
 (`REEL_TIMEOUT_MS`) is a failure: the ping says the newscast got lost and links the game.

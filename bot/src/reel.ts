@@ -15,6 +15,11 @@
  * A real failure (bad status, timeout, exception) returns null, and the caller sends a fail whale.
  * `fresh` asks for a new recording even when the service has this turn cached (/reel, after a fix
  * to the reel).
+ * `since` ({"day", "player"}: the chat's last ping) asks for every turn from that one through the last
+ * finished turn as one video, ending on the player to move (a chat that pings only named players
+ * skipped the turns between, bots' turns). The service may answer with an MP4 in "video" (or
+ * "gif"), and falls back to the usual one-turn reel when it can't find that turn. It takes longer,
+ * so the call waits up to SPAN_TIMEOUT_MS.
  * On Cloud Run the call also carries a Google identity token for the service's origin (from the
  * metadata server), so the service can stay private to this worker's account; elsewhere the
  * bearer token alone is sent.
@@ -30,7 +35,9 @@ export const RECENT_CAPTIONS = 60;
 
 /** The remembered lines after a reel: the old ones plus the new, newest last, capped. */
 export function rememberCaptions(recent: string[], shown: string[], cap = RECENT_CAPTIONS): string[] {
-  return [...recent, ...shown].slice(-cap);
+  // A combined reel shows lines the game's earlier (unsent) reels already showed: remember each once.
+  const fresh = shown.filter((l, i) => !recent.includes(l) && shown.indexOf(l) === i);
+  return [...recent, ...fresh].slice(-cap);
 }
 
 /** The text when the reel can't be shown (it failed to record, or the image wouldn't send): a fail
@@ -43,6 +50,9 @@ export function failWhale(link: string, player?: string): string {
 
 /** A reel takes about a minute to record, so the ping waits up to REEL_TIMEOUT_MS (100 s). */
 export const DEFAULT_REEL_TIMEOUT_MS = 100_000;
+
+/** A reel of several turns (`since`) may record the ones the service hasn't yet: up to 4 minutes. */
+export const SPAN_TIMEOUT_MS = 240_000;
 
 export function reelConfig(env: NodeJS.ProcessEnv = process.env): { url: string; token?: string; timeoutMs?: number } | null {
   const url = env.REEL_URL?.trim();
@@ -64,10 +74,11 @@ export async function identityToken(audience: string, fetchImpl: typeof fetch = 
 
 export async function fetchReel(
   gameId: string | number,
-  opts: { day?: number; players?: number; recent?: string[]; language?: string; languages?: Record<string, string>; toMove?: string; fresh?: boolean },
+  opts: { day?: number; players?: number; recent?: string[]; language?: string; languages?: Record<string, string>; toMove?: string; fresh?: boolean;
+    since?: { day: number; player: string } },
   config = reelConfig(),
   fetchImpl: typeof fetch = fetch,
-  timeoutMs = config?.timeoutMs ?? DEFAULT_REEL_TIMEOUT_MS,
+  timeoutMs = opts.since ? Math.max(SPAN_TIMEOUT_MS, config?.timeoutMs ?? 0) : config?.timeoutMs ?? DEFAULT_REEL_TIMEOUT_MS,
 ): Promise<Reel | typeof NO_REEL | null> {
   if (!config) return null;
   try {
@@ -83,20 +94,24 @@ export async function fetchReel(
       method: 'POST',
       headers,
       body: JSON.stringify({ gameId: Number(gameId), day: opts.day, players: opts.players, recent: opts.recent?.length ? opts.recent : undefined, language: opts.language || undefined,
-        languages: opts.languages, toMove: opts.languages ? opts.toMove : undefined, fresh: opts.fresh || undefined }),
+        languages: opts.languages, toMove: opts.languages || opts.since ? opts.toMove : undefined, fresh: opts.fresh || undefined,
+        since: opts.since }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
       console.warn(`Reel failed for game ${gameId}: ${res.status}`);
       return null;
     }
-    const data = (await res.json()) as { gif?: string; contentType?: string; filename?: string; error?: string; captions?: unknown };
-    if (typeof data?.gif !== 'string' || !data.gif) {
+    const data = (await res.json()) as { gif?: string; video?: string; contentType?: string; filename?: string; error?: string; captions?: unknown };
+    const media = typeof data?.gif === 'string' && data.gif ? data.gif : typeof data?.video === 'string' && data.video ? data.video : '';
+    if (!media) {
       if (data?.error) console.warn(`Reel skipped for game ${gameId}: ${data.error}`);
       return NO_REEL;
     }
+    const isVideo = media === data.video;
     const captions = Array.isArray(data.captions) ? data.captions.filter((c): c is string => typeof c === 'string') : [];
-    return { dataB64: data.gif, contentType: data.contentType || 'image/gif', filename: data.filename || `reel-${gameId}.gif`, captions };
+    return { dataB64: media, contentType: data.contentType || (isVideo ? 'video/mp4' : 'image/gif'),
+      filename: data.filename || `reel-${gameId}.${isVideo ? 'mp4' : 'gif'}`, captions };
   } catch (err) {
     console.warn(`Reel failed for game ${gameId}:`, err instanceof Error ? err.message : err);
     return null;

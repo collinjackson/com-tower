@@ -18,6 +18,7 @@ import { extractGameIdFromArg, parseRecapArgs, RECAP_NEW_GAMES_PER_DAY, takeReca
 import { commandName, setAnalyticsPlatform, track } from './analytics.js';
 import { languageList, languageOf, languagesOf, parseLanguage } from './language.js';
 import { SendRetries, sameTurn } from './retry.js';
+import { describeNotify, namedKey, notifyMode, parseNotifyArg, reelSince, reelWanted, shouldPing, type NotifyMode, type TurnRef } from './notify-policy.js';
 import {
   backfillFromReplay,
   computeTurnTimes,
@@ -71,6 +72,8 @@ type NextTurnMeta = {
   language?: string;
   /** Every claimed player's /language: the reel's commentator speaks the player to move's, each CO its own player's. */
   languages?: Record<string, string>;
+  /** The chat's last ping (named-only mode skipped the seats since): the reel covers every turn from it on. */
+  reelSince?: { day: number; player: string };
 };
 type RenderPayload = {
   text: string;
@@ -454,8 +457,9 @@ async function resolveCurrentPlayerName(gameId: string): Promise<string | undefi
   return (await resolveCurrentTurn(gameId))?.username;
 }
 
-/** The ping, with the turn's highlight reel (REEL_URL) as its image when the service has one;
- *  fetched alongside the rest, and any failure keeps the usual image. Reminders keep theirs.
+/** The ping, with the turn's highlight reel (REEL_URL) as its image when fun mode is on and the
+ *  service has one; fetched alongside the rest. Fun mode off means no reel at all (2026-11-30: the
+ *  reel used to be fetched whatever /fun said, so a chat with fun off still got reels). Reminders keep theirs.
  *  With a reel the text is only the game link (the picture says the rest: "cut the text entirely because
  *  a picture tells 1000 words"). If the reel failed, the text is a fail whale instead; if the service
  *  had no finished turn to record (day 1, before anyone has moved), the plain ping goes out with no image. */
@@ -466,12 +470,14 @@ async function buildMessage(
   unit?: { name: string },
   co?: { name?: string; imageUrl?: string }
 ): Promise<RenderPayload> {
-  const reel = meta.reminderElapsed ? Promise.resolve(null) : reelWithMemory(gameId, meta);
+  const wantReel = reelWanted(meta, !!reelConfig());
+  const reel = wantReel ? reelWithMemory(gameId, meta) : Promise.resolve(null);
   const [base, r] = await Promise.all([buildMessageBase(gameId, meta, army, unit, co), reel]);
   // One per alert built: whether its turn video came back (or why not).
   void track('turn alert', { game: gameId }, { kind: meta.reminderElapsed ? 'reminder' : 'turn',
-    video: meta.reminderElapsed ? 'none' : !reelConfig() ? 'off' : r === NO_REEL ? 'nothing yet' : r ? 'reel' : 'failed' });
-  if (meta.reminderElapsed || !reelConfig()) return base;
+    video: meta.reminderElapsed ? 'none' : !wantReel ? 'off' : r === NO_REEL ? 'nothing yet' : r ? 'reel' : 'failed',
+    ...(meta.reelSince ? { span: 'since last ping' } : {}) });
+  if (!wantReel) return base;
   if (r === NO_REEL) return { ...base, imageUrl: undefined, imageData: undefined };
   const whale = failWhale(gameLink(gameId), meta.playerName || meta.socketPlayerName);
   return r ? { ...base, text: gameLink(gameId), fallbackText: whale, imageUrl: undefined, imageData: r.dataB64, imageContentType: r.contentType, imageFilename: r.filename }
@@ -484,7 +490,8 @@ async function reelWithMemory(gameId: string, meta: NextTurnMeta, fresh = false)
   if (!reelConfig()) return null;
   const ref = getFirestore().collection('reelCaptions').doc(String(gameId));
   const recent = await ref.get().then((d) => (d.exists ? ((d.data()?.lines as string[]) || []) : [])).catch(() => [] as string[]);
-  const r = await fetchReel(gameId, { day: meta.day, players: meta.players?.length || undefined, recent, language: meta.language, languages: meta.languages, toMove: meta.playerName || meta.socketPlayerName, fresh });
+  const r = await fetchReel(gameId, { day: meta.day, players: meta.players?.length || undefined, recent, language: meta.language, languages: meta.languages,
+    toMove: meta.playerName || meta.socketPlayerName, fresh, since: meta.reelSince });
   if (r && r !== NO_REEL && r.captions.length) {
     await ref.set({ lines: rememberCaptions(recent, r.captions), updatedAt: FieldValue.serverTimestamp() })
       .catch((err) => console.warn(`reelCaptions ${gameId}: not saved`, err));
@@ -1464,7 +1471,8 @@ const HELP_TEXT =
   '/players             — show the roster\n' +
   '/addmod @x           — make someone a mod (mod)\n' +
   '/removemod @x        — remove a mod (mod)\n' +
-  '/fun [on|off]        — unit/CO hologram image on turn pings (mod)\n' +
+  '/fun [on|off]        — turn highlight reels: each ping shows the moves since the last one (mod)\n' +
+  '/notify [named|all]  — ping only named players\' turns (default; bots move quietly) or every turn (mod)\n' +
   '/remind <dur|off>    — nudge the current player if they sit on their turn (mod)\n' +
   '/stats [metric] [log] — chart the game so far (armyValue, unitValue, funds, income, properties)\n' +
   '/turntime            — how long each player takes per turn, slowest first\n' +
@@ -1498,7 +1506,11 @@ type GroupGame = {
   players?: Record<string, PlayerMapping>;
   funEnabled?: boolean;
   scope?: 'mine' | 'all';
+  /** /notify: ping only named players' turns (default) or every turn. */
+  notify?: NotifyMode;
   lastTurn?: { day?: number | null; awbwUsername?: string };
+  /** The turn of the chat's last ping: a named-only chat's next reel covers every turn from it. */
+  lastPing?: TurnRef;
   lastUnitHp?: Record<string, number>; // units_id -> hp at last sighting, for HP-change detection
   // Turn reminders: nudge the current player if they sit on their turn.
   turnStartedAt?: number;     // ms epoch when the current player's turn began (from our POV)
@@ -1632,7 +1644,7 @@ async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
     const staleTurnState = {
       turnStartedAt: Date.now(),
       lastReminderAt: null,
-      ...(gameChanged ? { lastTurn: FieldValue.delete(), lastUnitHp: FieldValue.delete(), dayLimitNoticeDay: FieldValue.delete() } : {}),
+      ...(gameChanged ? { lastTurn: FieldValue.delete(), lastPing: FieldValue.delete(), lastUnitHp: FieldValue.delete(), dayLimitNoticeDay: FieldValue.delete() } : {}),
     };
     await ggRef(groupId).set(
       {
@@ -1842,13 +1854,36 @@ async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
 
   if (cmd === '/fun') {
     if (!isGgMod(gg, senderAci)) {
-      await reply('Only a mod can toggle the hologram image.');
+      await reply('Only a mod can turn fun mode (turn highlight reels) on or off.');
       return;
     }
     const explicit = (args[0] || '').toLowerCase();
     const newFun = explicit === 'on' ? true : explicit === 'off' ? false : !gg.funEnabled;
     await ggRef(groupId).update({ funEnabled: newFun, updatedAt: FieldValue.serverTimestamp() });
-    await reply(`Hologram image ${newFun ? 'on ✨' : 'off'}.`);
+    await reply(newFun
+      ? 'Fun mode on 🎬: each turn ping carries a highlight reel of the moves since the last ping, with commentary.'
+      : 'Fun mode off: turn pings are plain text, no reels. (/fun on to bring them back)');
+    return;
+  }
+
+  if (cmd === '/notify') {
+    const want = parseNotifyArg(args[0]);
+    const named = Object.keys(gg.players || {}).length;
+    if (want === undefined) {
+      await reply(describeNotify(notifyMode(gg), named));
+      return;
+    }
+    if (want === 'bad') {
+      await reply('Usage: /notify named (only named players\' turns, the default) or /notify all (every turn).');
+      return;
+    }
+    if (!isGgMod(gg, senderAci)) {
+      await reply('Only a mod can change which turns ping.');
+      return;
+    }
+    await ggRef(groupId).update({ notify: want, updatedAt: FieldValue.serverTimestamp() });
+    logBindingEvent(groupId, 'notify_config', { gameId: gg.gameId, notify: want, actor: { aci: senderAci || null, name: senderName || null } });
+    await reply(describeNotify(want, named));
     return;
   }
 
@@ -1928,7 +1963,7 @@ async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
           ? `state ${st.ws.readyState}`
           : 'not watching';
     let msg = `Game ${gg.gameId}${gg.gameName ? ` (${gg.gameName})` : ''} — ${gg.status}\n${gameLink(gg.gameId)}\n`;
-    msg += `Players mapped: ${n} · mods: ${modCount} · fun: ${gg.funEnabled ? 'on' : 'off'} · ws: ${wsState}`;
+    msg += `Players mapped: ${n} · mods: ${modCount} · fun: ${gg.funEnabled ? 'on' : 'off'} · notify: ${notifyMode(gg)} · ws: ${wsState}`;
     if (gg.lastTurn?.awbwUsername)
       msg += `\nLast turn seen: ${gg.lastTurn.awbwUsername}${gg.lastTurn.day ? ` (day ${gg.lastTurn.day})` : ''}`;
     else msg += `\nLast turn seen: never — run /sync to catch up`;
@@ -2522,7 +2557,25 @@ async function onGroupGameNextTurn(
     return;
   }
   const info = await loadPlayers(gameId).catch(() => ({ players: [] as string[], countries: [] as string[] }));
+  if (!shouldPing(gg, currentPlayer)) {
+    // Named-only mode (/notify): a seat nobody in this chat claimed, usually a bot. No ping. With
+    // fun on, its reel is still recorded now (and its captions remembered), so the next named
+    // player's ping can show every move since the chat's last ping quickly, as one reel.
+    if (reelWanted({ funEnabled: gg.funEnabled }, !!reelConfig())) {
+      void reelWithMemory(gameId, { day: meta.day, playerName: currentPlayer, socketPlayerName: meta.socketPlayer, players: info.players,
+        language: languageOf(gg.players, currentPlayer), languages: languagesOf(gg.players) })
+        .then((r) => console.log(`[gg] quiet turn reel ${gameId}: ${r === NO_REEL ? 'nothing yet' : r ? 'recorded' : 'failed'}`))
+        .catch(() => {});
+    }
+    await ggRef(groupId)
+      .update({ lastTurn: { day: meta.day ?? null, awbwUsername: currentPlayer }, turnStartedAt: Date.now(), lastReminderAt: null,
+        updatedAt: FieldValue.serverTimestamp() })
+      .catch(() => {});
+    console.log(`[gg] quiet turn group ${groupId.substring(0, 16)} turn=${currentPlayer} day=${meta.day ?? '?'} (not named here; /notify named)`);
+    return;
+  }
   const gameName = gg.gameName || (await loadGameName(gameId)) || undefined;
+  const since = reelSince(gg);
   const payload = await buildMessage(
     gameId,
     {
@@ -2535,6 +2588,7 @@ async function onGroupGameNextTurn(
       funEnabled: gg.funEnabled,
       language: languageOf(gg.players, currentPlayer),
       languages: languagesOf(gg.players),
+      reelSince: since,
     },
     army,
     unitInfo,
@@ -2546,9 +2600,7 @@ async function onGroupGameNextTurn(
   // group notifications on is covered. Mapping is optional: if the current player has claimed
   // their slot (/iam) we ALSO @-mention them so they're pinged even without "always notify".
   // Unmapped players get no extra text — no per-turn nag.
-  const key = Object.keys(players).find(
-    (k) => k.toLowerCase() === String(currentPlayer).toLowerCase()
-  );
+  const key = namedKey(players, currentPlayer);
   const mapping = key ? players[key] : undefined;
   const { message, mentions } = withMention(payload.text, mapping?.aci, !!payload.leadMention);
   const fallback = payload.fallbackText ? withMention(payload.fallbackText, mapping?.aci, true) : { message, mentions };
@@ -2588,6 +2640,7 @@ async function onGroupGameNextTurn(
     await ggRef(groupId)
       .update({
         lastTurn: { day: meta.day ?? null, awbwUsername: currentPlayer },
+        lastPing: { day: meta.day ?? null, awbwUsername: currentPlayer }, // a combined reel starts here
         lastUnitHp: newUnitHp,
         turnStartedAt: Date.now(), // reminder clock: this player's turn started now (from our POV)
         lastReminderAt: null,      // re-arm reminders for the new turn
@@ -2596,7 +2649,7 @@ async function onGroupGameNextTurn(
       .catch(() => {});
     sendRetries.succeeded(groupId);
     console.log(
-      `[gg] notified group ${groupId.substring(0, 16)} turn=${currentPlayer} mentioned=${mentions.length > 0} attachment=${attachment ? `${attachment.filename} (${Math.round(attachment.dataB64.length * 0.75 / 1024)}KB)` : 'none'}`
+      `[gg] notified group ${groupId.substring(0, 16)} turn=${currentPlayer}${since ? ` since=D${since.day}:${since.player}` : ''} mentioned=${mentions.length > 0} attachment=${attachment ? `${attachment.filename} (${Math.round(attachment.dataB64.length * 0.75 / 1024)}KB)` : 'none'}`
     );
   } catch (err) {
     console.error('[gg] send failed', err);
@@ -2715,6 +2768,7 @@ async function runReminderCheck() {
     if (threshold === null) continue; // reminders disabled for this group
     const current = gg.lastTurn?.awbwUsername;
     if (!current) continue; // player unknown (generic-notice turn) — can't target a nudge
+    if (!shouldPing(gg, current)) continue; // a seat this chat doesn't ping (/notify named): no nudges either
     if (!gg.turnStartedAt) {
       // No baseline yet (e.g. a game already in progress before this feature shipped) — start the
       // clock now so a stuck turn gets nudged ~a threshold from here rather than never.

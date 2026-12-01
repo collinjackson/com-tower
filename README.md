@@ -34,7 +34,7 @@ Com Tower is a Signal bot. Add it to your AWBW game’s group chat (or DM it one
 1. **Message Com Tower on Signal** — its Signal username is on the [homepage](https://com-tower.vercel.app). Then add it to your game’s Signal group, or just keep the one-on-one chat.
 2. **Bind the game** — in that chat, run `/game <AWBW link>`. Whoever runs it first becomes the **mod**.
 3. **Turn on notifications** for the group in Signal (or run `/iam <your_awbw_name>` for a personal @ping on your turn).
-4. **Play** — Com Tower watches the game and posts each turn. By default each post carries a hologram of one of your units (or your CO).
+4. **Play** — Com Tower watches the game and posts when a named player's turn starts (everyone's turn, until someone has run `/iam`). With fun mode on (the default) each post carries a highlight reel of the moves since the last post.
 
 Send `/help` in the group for the full command list.
 
@@ -46,7 +46,8 @@ Send `/help` in the group for the full command list.
 | `/iam <awbw_name>` | anyone | Get an @ping on your turn |
 | `/setplayer @x <name>` | mod | Map a member to an AWBW player |
 | `/players` | anyone | Show the roster |
-| `/fun [on\|off]` | mod | Toggle the hologram image |
+| `/fun [on\|off]` | mod | Turn highlight reels on or off |
+| `/notify [named\|all]` | mod | Ping only named players' turns (default) or every turn |
 | `/status` | anyone | Current watch state |
 | `/sync` | anyone | Check AWBW now; post if a turn was missed |
 | `/reel` | anyone | Record the last turn's video again and post it |
@@ -59,9 +60,11 @@ Send `/help` in the group for the full command list.
 On Discord each command is a slash command with named fields (`/setplayer member:@x awbw_name:<name>`);
 on Slack it follows `/comtower` (`/comtower setplayer @x <name>`).
 
-**Mods** can change the game, stop watching, toggle the hologram image, and manage player mappings. The first person to run `/game` in a group is the mod; mods can add others with `/addmod @x`.
+**Mods** can change the game, stop watching, turn fun mode and every-turn pings on or off, and manage player mappings. The first person to run `/game` in a group is the mod; mods can add others with `/addmod @x`.
 
-**The hologram image** (on by default) attaches one of your units, or your CO early in the game or when a CO power is charged, as a scanlined hologram in your army's colour. The text is the same either way. Turn it off with `/fun off` if you prefer plain text.
+**Which turns ping** (`/notify`): by default only the turns of players named in the chat (`/iam`, `/setplayer`). Seats nobody claimed, such as bots, move quietly, and the next named player's ping covers them. A chat where nobody is named yet gets every turn. `/notify all` pings every turn.
+
+**Fun mode** (`/fun`, on by default) attaches a turn highlight reel to each ping: the board replaying the moves since the last ping, with commentary, ending on the player to move. When bots moved in between, it's one reel of all their moves. `/fun off` sends plain text and no reels. (A self-hosted Com Tower without a [turn-video service](SELF_HOST.md#turn-videos-optional) attaches a unit or CO image instead.)
 
 **Stuck?** Run `/status` to see whether the bot is watching your game. If turns aren’t coming through, try `/sync` once, or `/stop` then `/game` again to re-bind.
 

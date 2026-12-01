@@ -48,8 +48,8 @@ const COMMANDS: Array<[string, string]> = [
 const STEPS: Array<[string, React.ReactNode]> = [
   ['1', <>Message {BOT_CONTACT} on Signal{SIGNAL_USERNAME ? '' : ' (username coming soon)'}, then add it to your game&rsquo;s Signal group chat — or just keep the one-on-one chat; that works too.</>],
   ['2', <>In that chat, run <code className="text-[#7c2d12] font-bold">/game &lt;AWBW link&gt;</code> to bind the game. Whoever runs it first becomes the <span className="text-[#2b2412] font-semibold">mod</span>.</>],
-  ['3', 'Com Tower watches the game and posts to the chat on every turn.'],
-  ['4', <><span className="text-[#6b5a35]">Optional:</span> a player runs <code className="text-[#7c2d12] font-bold">/iam &lt;awbw_username&gt;</code> for a personal @ping on their turn.</>],
+  ['3', 'Com Tower watches the game and posts to the chat when a turn starts, with a highlight reel of the moves since its last post.'],
+  ['4', <><span className="text-[#6b5a35]">Optional:</span> a player runs <code className="text-[#7c2d12] font-bold">/iam &lt;awbw_username&gt;</code> for a personal @ping on their turn. Once anyone has, only named players&rsquo; turns post, and bots move quietly; <code className="text-[#7c2d12] font-bold">/notify all</code> posts every turn.</>],
 ];
 
 // A memo header field with an aligned label column (typewriter tab stop).
