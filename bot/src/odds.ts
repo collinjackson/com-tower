@@ -39,12 +39,20 @@ export async function fetchOdds(gameId: string | number, config = oddsConfig(), 
   }
 }
 
-/** "FlakIntelligence's odds, day 9: Red Fire 62% · Blue Moon 38%". */
+/** Repeated names once, with a count: "FlakBot ×6". */
+function sideNames(players: string[]): string {
+  const counts = new Map<string, number>();
+  for (const p of players) counts.set(p, (counts.get(p) ?? 0) + 1);
+  return [...counts].map(([p, n]) => (n > 1 ? `${p} ×${n}` : p)).join(' & ');
+}
+
+/** "FlakIntelligence's odds, day 9: Red Fire 62% · Blue Moon 38%", with one short caveat when
+ *  the service calls it rough (its note then says the same, so it's left out). */
 export function formatOdds(o: Odds): string {
-  const sides = o.sides.map((s) => `${s.players.join(' & ')} ${Math.round(s.chance * 100)}%`).join(' · ');
+  const sides = o.sides.map((s) => `${sideNames(s.players)} ${Math.round(s.chance * 100)}%`).join(' · ');
   let text = `FlakIntelligence's odds${o.day ? `, day ${o.day}` : ''}: ${sides}`;
-  if (o.rough) text += ' (rough: the model was trained on 1v1)';
-  if (o.note?.trim()) text += `\n${o.note.trim()}`;
+  if (o.rough) text += ' (rough: trained on 1v1)';
+  else if (o.note?.trim()) text += ` (${o.note.trim()})`;
   return text;
 }
 
