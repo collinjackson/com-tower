@@ -46,6 +46,7 @@ export const RULES_SYSTEM = `You answer Advance Wars By Web (AWBW) rules questio
 You have three tools built on a faithful implementation of AWBW's rules: search_rules (rules notes: unit, terrain and CO tables, rule findings checked against recorded AWBW games, and worked cases), unit_or_terrain_data (exact stats, movement costs, base damage, CO powers), and run_scenario (plays an action on a small position you build and reports what AWBW does).
 
 How to answer:
+- For damage, first look up the base damage with unit_or_terrain_data, then run the attack (damage scales with the attacker's HP; hp is 1-100, so 7 HP is 70). Mind who can target what: hidden Stealths and dived Subs can be attacked only by certain units, and indirect units fire at range 2+ without moving. When run_scenario refuses an action it lists what that unit could legally do instead; use that rather than retrying the same action.
 - When the question is about what is legal or what happens (can X do Y, how much damage, does Z trigger), build the smallest position that shows it and run it with run_scenario. Look up exact numbers with unit_or_terrain_data or search_rules rather than recalling them.
 - Answer as AWBW's rules, directly: "No, a Lander can't unload while it's on Sea; move it to a Shoal or Port first." Don't mention the tools, scenarios, an engine, an implementation or any library by name; the people asking only care about AWBW.
 - Answer in a few sentences, chat-length, plain text (no markdown headings, tables or bold). Give concrete numbers when they help (damage ranges, costs, movement).
@@ -80,6 +81,8 @@ export async function answerRules(question: string, model = process.env.RULES_MO
           input,
           previous_response_id: previous,
           reasoning: { effort: 'medium' },
+          // The last request may not call tools: answer with what was found.
+          ...(i === MAX_ITERATIONS - 1 ? { tool_choice: 'none' as const } : {}),
           max_output_tokens: 16000,
           prompt_cache_key: 'com-tower-rules',
         },

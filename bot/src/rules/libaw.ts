@@ -153,7 +153,10 @@ export function lookupData(name: string): unknown {
   const d = libawData();
   const n = norm(name);
   if (!n) return { error: 'empty name' };
-  const unitName = Object.keys(d.units).find((k) => norm(k) === n) ?? Object.keys(d.units).find((k) => norm(k).includes(n) || n.includes(norm(k)));
+  const exactUnit = Object.keys(d.units).find((k) => norm(k) === n);
+  const unitName = exactUnit ?? Object.keys(d.units).find((k) => norm(k).includes(n) || n.includes(norm(k)));
+  // A partial unit match ("pipe" -> Piperunner) also lists the terrain that matches.
+  const tileMatches = exactUnit ? [] : Object.entries(d.terrain).filter(([, t]) => norm(t.name).includes(n) || norm(t.kind).includes(n));
   if (unitName) {
     const vs: Record<string, number> = {};
     for (const [att, row] of Object.entries(d.damage)) if (row[unitName] !== undefined) vs[att] = row[unitName];
@@ -163,6 +166,7 @@ export function lookupData(name: string): unknown {
       base_damage_dealt: d.damage[unitName] ?? {},
       base_damage_taken_from: vs,
       note: 'Base damage % at full HP before CO, terrain and luck; a missing target means no weapon against it. Move types: F foot, B boots, T treads, W tires, A air, S sea, L lander, P pipe.',
+      ...(tileMatches.length ? { terrain_also_matching: tileMatches.slice(0, 12).map(([id, t]) => ({ id: Number(id), ...t })) } : {}),
     };
   }
   const coName = Object.keys(d.cos).find((k) => norm(k) === n);
@@ -297,7 +301,14 @@ export function runScenario(sc: Scenario, actions: unknown[] = [], luck = 'avera
     const pre = isAttack ? parse(e.preview(json, aj)) : undefined;
     const r = parse(e.act_luck(json, aj, luck, 1));
     if (r.error) {
-      results.push({ action: i, refused: r.error });
+      // Say what the unit could do instead, so a refusal explains itself.
+      const uid = (a as any)?.unit_id;
+      const now = parse(e.legal(json));
+      const mine = uid === undefined ? [] : ((now.actions || []) as any[]).filter((x) => x.action?.unit_id === uid).map((x) => x.label);
+      results.push({
+        action: i, refused: r.error,
+        ...(uid !== undefined ? { legal_for_this_unit: mine.length ? mine.slice(0, 30) : 'none (it cannot act at all here)', more: mine.length > 30 ? mine.length - 30 : undefined } : {}),
+      });
       break;
     }
     json = JSON.stringify(r.state);
