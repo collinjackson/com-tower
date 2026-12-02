@@ -72,6 +72,11 @@ Copy `dashboard/.env.local.example` to `.env.local` and fill in values.
 | `REEL_URL` | optional | A turn-video service (see [Turn videos](#turn-videos-optional)); unset: the usual image |
 | `REEL_TOKEN` | optional | Bearer token sent to `REEL_URL` |
 | `REEL_TIMEOUT_MS` | optional | How long a ping waits for its video (default `100000`) |
+| `OPENAI_API_KEY` | optional | For `/rules`: AWBW rules questions answered by an OpenAI model with libaw's rules docs and engine (bundled in `bot/vendor/libaw`). Or `OPENAI_API_KEY_FILE`: a file holding the key. Unset: `/rules` says it isn't set up. Each chat may ask 30 a day; `/rules wrong` flags go to the Firestore collection `rulesFlags` |
+| `RULES_MODEL` | optional | The model for `/rules` (default `gpt-5.5`) |
+| `STRATEGY_NOTE_URL` | optional | A strategy service: turn pings carry its note on the position, and `/odds` asks it for win chances (at the same URL with `/note` changed to `/odds`) |
+| `STRATEGY_NOTE_TOKEN` | optional | Bearer token sent to the strategy service |
+| `STRATEGY_ODDS_URL` | optional | The `/odds` endpoint, when it isn't beside `STRATEGY_NOTE_URL` |
 | `POSTHOG_KEY` | optional | Your PostHog project key: usage counts go to your PostHog (README "Analytics"). Unset: none are sent |
 | `POSTHOG_HOST` | optional | PostHog's ingest host (default `https://us.i.posthog.com`; EU: `https://eu.i.posthog.com`) |
 | `ANALYTICS_SALT` | optional | Salt for the hashed group ids (default: the key) |

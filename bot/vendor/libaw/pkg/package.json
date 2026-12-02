@@ -1,0 +1,16 @@
+{
+  "name": "libaw-wasm",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/collinjackson/libaw"
+  },
+  "files": [
+    "libaw_wasm_bg.wasm",
+    "libaw_wasm.js",
+    "libaw_wasm.d.ts"
+  ],
+  "main": "libaw_wasm.js",
+  "types": "libaw_wasm.d.ts"
+}

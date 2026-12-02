@@ -14,6 +14,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
+# libaw (the AWBW engine as WebAssembly, its rules docs and data) for /rules.
+COPY vendor ./vendor
 # MESSAGING_BACKEND=peachy-bot keeps the bot's encrypted store here: mount a volume on it.
 ENV PEACHY_BOT_DB=/data/bot.db
 RUN mkdir -p /data && chown node:node /data && chmod 0700 /data

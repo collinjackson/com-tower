@@ -77,6 +77,10 @@ docker run -d --name com-tower-peachy --restart unless-stopped \
   <worker image>
 ```
 
+For `/rules`, put the OpenAI key in a 0400 file owned by the worker's user, for example
+`/etc/com-tower-peachy/openai-key`, and add `-v /etc/com-tower-peachy/openai-key:/keys/openai-key:ro
+-e OPENAI_API_KEY_FILE=/keys/openai-key` to the `docker run`.
+
 `/etc/com-tower-peachy/env` (root only, mode 0600) holds the worker's settings from SELF_HOST.md
 and the ones below, `PEACHY_BOT_STORE_KEY` among them. The worker needs no inbound port for Peachy:
 it connects out. Its health port (8080) is for your own checks.
@@ -137,6 +141,7 @@ The worker's settings are the ones in [SELF_HOST.md](../../SELF_HOST.md), withou
 | `PEACHY_BOT_DATABASE_URL` | Optional. A Postgres store instead of SQLite. A secret. |
 | `PEACHY_CONNECT_CODE` | Optional. A Connect code for a first start with an empty store. Remove it after. |
 | `SCALING_MODE` | `singleton` (the default). |
+| `OPENAI_API_KEY_FILE` | Optional, for `/rules`. A file holding the OpenAI key, mounted read-only (or `OPENAI_API_KEY`). See SELF_HOST.md. |
 
 The worker lists the chats the bot is in from the SDK's store, so it keeps no file of its own: a
 `chats.json` that an earlier worker left beside the store is no longer read and can be deleted.

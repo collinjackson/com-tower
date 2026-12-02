@@ -16,6 +16,8 @@ import { fetchStrategyNote } from './strategy-note.js';
 import { failWhale, fetchRecap, fetchReel, NO_REEL, probeRecap, RECAP_BUSY, reelConfig, rememberCaptions } from './reel.js';
 import { extractGameIdFromArg, parseRecapArgs, RECAP_NEW_GAMES_PER_DAY, takeRecapQuota, type RecapQuota } from './recap.js';
 import { commandName, setAnalyticsPlatform, track } from './analytics.js';
+import { answerRules, parseRulesArgs, RULES_PER_DAY, takeRulesQuota, type RulesQuota, type ScenarioLog } from './rules/index.js';
+import { fetchOdds, formatOdds, ODDS_UNAVAILABLE } from './odds.js';
 import { languageList, languageOf, languagesOf, parseLanguage } from './language.js';
 import { SendRetries, sameTurn } from './retry.js';
 import { describeNotify, namedKey, notifyMode, parseNotifyArg, reelSince, reelWanted, shouldPing, type NotifyMode, type TurnRef } from './notify-policy.js';
@@ -1481,6 +1483,9 @@ const HELP_TEXT =
   '/reel                — record the last turn\'s video again and post it (after a fix)\n' +
   '/recap [game] [fresh] — the game so far in its biggest moments, as one video (a few minutes);\n' +
   '                       name any AWBW game (link or id) to recap that one instead\n' +
+  '/odds [game]         — FlakIntelligence\'s win chances for the game (or any AWBW game named)\n' +
+  '/rules <question>    — an AWBW rules question, answered from libaw\'s rules docs and engine;\n' +
+  '                       /rules wrong <what\'s wrong> flags the last answer\n' +
   '/stop                — stop watching (mod)\n' +
   '/ping                — connectivity check';
 
@@ -1699,6 +1704,16 @@ async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
   // works with no game watched.
   if (cmd === '/recap') {
     await handleRecap({ group: groupId }, (t, a) => sendGroupRaw(groupId, t, undefined, a), args, gg);
+    return;
+  }
+
+  // Any chat, game or not (2026-12-01).
+  if (cmd === '/rules') {
+    await handleRules(groupId, reply, args);
+    return;
+  }
+  if (cmd === '/odds') {
+    await handleOdds(reply, args, gg?.gameId);
     return;
   }
 
@@ -2045,6 +2060,9 @@ const DM_HELP =
   '     — chart the game (armyValue, unitValue, funds, income, properties, unitCount)\n' +
   '/turntime <awbw link or game id> — how long each player takes per turn\n' +
   '/recap <awbw link or game id> [fresh] — the game in its biggest moments, as one video\n' +
+  '/odds <awbw link or game id> — FlakIntelligence\'s win chances for the game\n' +
+  '/rules <question> — an AWBW rules question, answered from libaw\'s rules docs and engine\n' +
+  '     (/rules wrong <what\'s wrong> flags the last answer)\n' +
   '/ping — connectivity check\n' +
   '\n' +
   'Everything else lives in a group chat: add Com Tower there and run /game <link>.';
@@ -2085,6 +2103,14 @@ async function handleDmCommand(env: any, text: string): Promise<void> {
   }
   if (cmd === '/recap') {
     await handleRecap({ dm: to }, (t, a) => sendDirect(to, t, a), args);
+    return;
+  }
+  if (cmd === '/rules') {
+    await handleRules(`dm:${to}`, reply, text.trim().split(/\s+/).slice(1));
+    return;
+  }
+  if (cmd === '/odds') {
+    await handleOdds(reply, args);
     return;
   }
   if (cmd === '/turntime' || cmd === '/clock' || cmd === '/thinktime') {
@@ -2240,6 +2266,88 @@ async function postRecap(where: { group?: string; dm?: string }, send: RecapSend
   }
   await send(`🎞️ ${opts.over ? 'The game' : 'The game so far'}, in its biggest moments: ${gameLink(gameId)}`,
     { dataB64: r.dataB64, contentType: r.contentType, filename: r.filename }).catch((e) => console.error('[gg] recap send failed', e));
+}
+
+// ── /rules and /odds ────────────────────────────────────────────────────────
+
+/** Each chat's last /rules answer, for /rules wrong. In memory: a restart forgets it. */
+const lastRulesAnswer = new Map<string, { question: string; answer: string; scenarios: ScenarioLog[]; at: number }>();
+const RULES_FLAG_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** Counts a question against the chat's daily /rules cap, in a transaction. */
+async function takeRulesSlot(key: string): Promise<boolean> {
+  const ref = getFirestore().collection('rulesQuota').doc(groupDocId(key));
+  return getFirestore().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const r = takeRulesQuota(snap.exists ? (snap.data() as RulesQuota) : undefined);
+    if (r.ok) tx.set(ref, r.quota);
+    return r.ok;
+  });
+}
+
+/** /rules <question> | /rules wrong <correction>. `key` is the chat (a group id, or "dm:<sender>"):
+ *  it keys the cap and the last answer, and is never written into a flag. */
+async function handleRules(key: string, reply: (t: string) => Promise<unknown>, args: string[]): Promise<void> {
+  const p = parseRulesArgs(args);
+  if (p.kind === 'empty') {
+    await reply('Usage: /rules <an AWBW rules question>, e.g. /rules can a Lander unload on sea? ' +
+      "Answers come from libaw's rules docs and engine. /rules wrong <what's wrong> flags the last answer.");
+    return;
+  }
+  if (p.kind === 'wrong') {
+    const last = lastRulesAnswer.get(key);
+    if (!last || Date.now() - last.at > RULES_FLAG_WINDOW_MS) {
+      await reply('No recent /rules answer here to flag.');
+      return;
+    }
+    // No chat ids, names or numbers: the question, the answer, what the engine ran, and the correction.
+    const scenarios = JSON.stringify(last.scenarios);
+    await getFirestore().collection('rulesFlags').add({
+      question: last.question,
+      answer: last.answer,
+      scenarios: scenarios.length > 200_000 ? scenarios.slice(0, 200_000) + '…' : scenarios,
+      correction: p.correction || null,
+      platform: PLATFORM,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    void track('rules flag', key.startsWith('dm:') ? { dm: key.slice(3) } : { group: key }, {});
+    await reply('Thanks, flagged.');
+    return;
+  }
+  const ok = await takeRulesSlot(key).catch((e) => {
+    console.error('[rules] quota failed', e);
+    return undefined;
+  });
+  if (ok === undefined) {
+    await reply("Couldn't check today's /rules allowance. Try again in a minute.");
+    return;
+  }
+  if (!ok) {
+    await reply(`That's ${RULES_PER_DAY} rules questions here today, the daily limit. Try again tomorrow.`);
+    return;
+  }
+  const t0 = Date.now();
+  const a = await answerRules(p.question);
+  void track('rules', key.startsWith('dm:') ? { dm: key.slice(3) } : { group: key },
+    { scenarios: a.scenarios.length, seconds: Math.round((Date.now() - t0) / 1000) });
+  lastRulesAnswer.set(key, { question: p.question, answer: a.text, scenarios: a.scenarios, at: Date.now() });
+  await reply(a.text);
+}
+
+/** /odds [game]: the strategy service's win chances for the watched game, or the game named. */
+async function handleOdds(reply: (t: string) => Promise<unknown>, args: string[], watched?: string): Promise<void> {
+  const named = args[0] ? extractGameIdFromArg(args[0]) : undefined;
+  if (args[0] && !named) {
+    await reply(`Usage: /odds [AWBW game link or id] ("${args[0]}" isn't a game).`);
+    return;
+  }
+  const gameId = named || watched;
+  if (!gameId) {
+    await reply('Which game? /odds <AWBW game link or id> (or run /game <link> to watch one here).');
+    return;
+  }
+  const o = await fetchOdds(gameId);
+  await reply(o ? formatOdds(o) : ODDS_UNAVAILABLE);
 }
 
 /** Counts a new (not archived) game against the chat's daily recap cap, in a transaction so two
