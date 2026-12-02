@@ -119,7 +119,9 @@ export async function answerRules(question: string, model = process.env.RULES_MO
       return { text: NOT_SET_UP, scenarios };
     }
     if (err instanceof OpenAI.RateLimitError) {
-      if (err.code === 'insufficient_quota') {
+      console.error(`[rules] rate limited: ${err.code ?? ''} ${err.type ?? ''}`);
+      // Out of credit is a 429 with code credit_balance_exhausted, type insufficient_quota.
+      if ([err.code, err.type].some((v) => v === 'insufficient_quota' || v === 'credit_balance_exhausted')) {
         console.error('[rules] OpenAI account out of credit');
         return { text: "/rules isn't available right now (its API account is out of credit).", scenarios };
       }
