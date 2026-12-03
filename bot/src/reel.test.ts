@@ -29,6 +29,23 @@ test('null on failures, NO_REEL when the service has nothing to record', async (
   assert.equal(await fetchReel(1, {}, cfg, (async () => { throw new Error('down'); }) as unknown as typeof fetch), null);
 });
 
+test('a busy service (429/503) is asked again while time is left', async () => {
+  const cfg = { url: 'http://x/reel' };
+  let calls = 0;
+  const f = (async (u: string) => {
+    if (String(u).includes('metadata.google.internal')) throw new Error('not on GCP');
+    calls++;
+    return calls < 3 ? new Response('', { status: calls === 1 ? 429 : 503 }) : new Response(JSON.stringify({ gif: 'R0lG' }));
+  }) as unknown as typeof fetch;
+  const r = await fetchReel(1, {}, cfg, f, 5000, 10, 100);
+  assert.equal(calls, 3);
+  assert.equal((r as { dataB64: string }).dataB64, 'R0lG');
+  // No time left for another try: give up after the first 429.
+  calls = -10;
+  assert.equal(await fetchReel(1, {}, cfg, f, 50, 10, 100), null);
+  assert.equal(calls, -9);
+});
+
 test('on Cloud Run: identity token for the service origin, own token alongside', async () => {
   const seen: Record<string, RequestInit> = {};
   const f = (async (u: string, init: RequestInit) => {

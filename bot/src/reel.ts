@@ -79,6 +79,9 @@ export async function fetchReel(
   config = reelConfig(),
   fetchImpl: typeof fetch = fetch,
   timeoutMs = opts.since ? Math.max(SPAN_TIMEOUT_MS, config?.timeoutMs ?? 0) : config?.timeoutMs ?? DEFAULT_REEL_TIMEOUT_MS,
+  retryBaseMs = 5000,
+  /** A retry needs at least this long left to be worth sending (a reel takes ~40 s). */
+  minAttemptMs = 30_000,
 ): Promise<Reel | typeof NO_REEL | null> {
   if (!config) return null;
   try {
@@ -90,14 +93,21 @@ export async function fetchReel(
       headers['X-Reel-Token'] = config.token;
       if (!id) headers.Authorization = `Bearer ${config.token}`;
     }
-    const res = await fetchImpl(config.url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ gameId: Number(gameId), day: opts.day, players: opts.players, recent: opts.recent?.length ? opts.recent : undefined, language: opts.language || undefined,
-        languages: opts.languages, toMove: opts.languages || opts.since ? opts.toMove : undefined, fresh: opts.fresh || undefined,
-        since: opts.since }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const body = JSON.stringify({ gameId: Number(gameId), day: opts.day, players: opts.players, recent: opts.recent?.length ? opts.recent : undefined, language: opts.language || undefined,
+      languages: opts.languages, toMove: opts.languages || opts.since ? opts.toMove : undefined, fresh: opts.fresh || undefined,
+      since: opts.since });
+    // The service runs a few instances, one reel each: when they're all busy (a fast run of bot
+    // turns, a recap) Cloud Run answers 429 or 503. Wait and ask again while the ping can still wait.
+    const deadline = Date.now() + timeoutMs;
+    let res: Response;
+    for (let attempt = 1; ; attempt++) {
+      res = await fetchImpl(config.url, { method: 'POST', headers, body, signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
+      if (res.status !== 429 && res.status !== 503) break;
+      const wait = Math.min(retryBaseMs * attempt, deadline - Date.now() - minAttemptMs);
+      if (wait <= 0) break;
+      console.warn(`Reel busy for game ${gameId} (${res.status}); trying again in ${Math.round(wait / 1000)} s`);
+      await new Promise((r) => setTimeout(r, wait));
+    }
     if (!res.ok) {
       console.warn(`Reel failed for game ${gameId}: ${res.status}`);
       return null;
