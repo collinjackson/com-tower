@@ -72,6 +72,13 @@ export async function identityToken(audience: string, fetchImpl: typeof fetch = 
   }
 }
 
+/** Whether an answer means the reel service had no free instance, so asking again may work: Cloud
+ *  Run's 429 and 503, and its 500 "aborted after waiting too long for an available instance"
+ *  (2026-12-05), which comes back within seconds, unlike a reel that failed after recording. */
+export function busyAnswer(status: number, elapsedMs: number): boolean {
+  return status === 429 || status === 503 || ((status === 500 || status === 502 || status === 504) && elapsedMs < 20_000);
+}
+
 export async function fetchReel(
   gameId: string | number,
   opts: { day?: number; players?: number; recent?: string[]; language?: string; languages?: Record<string, string>; toMove?: string; fresh?: boolean;
@@ -97,12 +104,13 @@ export async function fetchReel(
       languages: opts.languages, toMove: opts.languages || opts.since ? opts.toMove : undefined, fresh: opts.fresh || undefined,
       since: opts.since });
     // The service runs a few instances, one reel each: when they're all busy (a fast run of bot
-    // turns, a recap) Cloud Run answers 429 or 503. Wait and ask again while the ping can still wait.
+    // turns, a recap) Cloud Run answers 429 or 503, or 500 when a request waited too long for one. Wait and ask again while the ping can still wait.
     const deadline = Date.now() + timeoutMs;
     let res: Response;
     for (let attempt = 1; ; attempt++) {
+      const sent = Date.now();
       res = await fetchImpl(config.url, { method: 'POST', headers, body, signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
-      if (res.status !== 429 && res.status !== 503) break;
+      if (!busyAnswer(res.status, Date.now() - sent)) break;
       const wait = Math.min(retryBaseMs * attempt, deadline - Date.now() - minAttemptMs);
       if (wait <= 0) break;
       console.warn(`Reel busy for game ${gameId} (${res.status}); trying again in ${Math.round(wait / 1000)} s`);

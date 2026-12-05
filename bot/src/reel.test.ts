@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { failWhale, fetchRecap, fetchReel, NO_REEL, probeRecap, RECAP_BUSY, reelConfig, rememberCaptions } from './reel.ts';
+import { busyAnswer, failWhale, fetchRecap, fetchReel, NO_REEL, probeRecap, RECAP_BUSY, reelConfig, rememberCaptions } from './reel.ts';
 
 test('off without a URL', async () => {
   assert.equal(reelConfig({}), null);
@@ -27,6 +27,13 @@ test('null on failures, NO_REEL when the service has nothing to record', async (
   assert.equal(await fetchReel(1, {}, cfg, ok({ error: 'no finished turn found' })), NO_REEL);
   assert.equal(await fetchReel(1, {}, cfg, ok({})), NO_REEL);
   assert.equal(await fetchReel(1, {}, cfg, (async () => { throw new Error('down'); }) as unknown as typeof fetch), null);
+});
+
+test('busyAnswer: Cloud Run turning a request away, not a reel that failed', () => {
+  assert.ok(busyAnswer(429, 60_000) && busyAnswer(503, 60_000));
+  assert.ok(busyAnswer(500, 300));
+  assert.ok(!busyAnswer(500, 45_000));
+  assert.ok(!busyAnswer(400, 10) && !busyAnswer(200, 10));
 });
 
 test('a busy service (429/503) is asked again while time is left', async () => {
