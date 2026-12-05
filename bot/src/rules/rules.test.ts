@@ -30,13 +30,16 @@ test('odds: URL from the note URL, and the reply line', () => {
 test('oddsChart: history plus today, posted to the dashboard; nothing without two points', async () => {
   let sent: any;
   const f = (async (u: string, init: RequestInit) => { sent = { u: String(u), body: JSON.parse(init.body as string) }; return new Response(new Uint8Array([1, 2])); }) as unknown as typeof fetch;
-  const o = { day: 4, team: true, sides: [{ players: ['A', 'B'], chance: 0.3, army: 'os' }, { players: ['Bot', 'Bot'], chance: 0.7, army: 'bh' }],
+  const o = { day: 4, team: true, sides: [{ players: ['A', 'B'], chance: 0.3, army: 'os', armies: ['os', 'bm'] }, { players: ['Bot', 'Bot'], chance: 0.7, army: 'bh', armies: ['bh', 'gs'] }],
     history: [{ day: 2, chances: [0.5, 0.5] }, { day: 3, chances: [0.4, 0.6] }] };
   const png = await oddsChart(o, 7, 'A game', 'https://dash.example/api/notify/render', f);
   assert.deepEqual([...png!], [1, 2]);
   assert.equal(sent.u, 'https://dash.example/api/chart/odds');
   assert.deepEqual(sent.body.points.map((p: any) => p.day), [2, 3, 4]);
-  assert.deepEqual(sent.body.sides, [{ label: 'A & B', army: 'os' }, { label: 'Bot ×2', army: 'bh' }]);
+  assert.deepEqual(sent.body.sides, [
+    { label: 'A & B', army: 'os', names: [{ text: 'A', army: 'os' }, { text: 'B', army: 'bm' }] },
+    { label: 'Bot ×2', army: 'bh', names: [{ text: 'Bot ×2', army: 'bh' }] },
+  ]);
   assert.equal(await oddsChart({ ...o, history: [] }, 7, undefined, 'https://dash.example/x', f), null);
   assert.equal(await oddsChart({ ...o, history: undefined }, 7, undefined, 'https://dash.example/x', f), null);
 });

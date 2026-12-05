@@ -6,7 +6,7 @@ import { buildOddsPng } from '@/lib/chart';
 type Body = {
   title?: string;
   subtitle?: string;
-  sides?: Array<{ label?: string; army?: string }>;
+  sides?: Array<{ label?: string; army?: string; names?: Array<{ text?: string; army?: string }> }>;
   points?: Array<{ day?: number; chances?: number[] }>;
 };
 
@@ -20,6 +20,10 @@ export async function POST(req: Request) {
   const sides = (b.sides || []).slice(0, 4).map((s) => ({
     label: String(s?.label ?? '').slice(0, 120),
     army: typeof s?.army === 'string' ? s.army.slice(0, 4) : undefined,
+    // Each player's own line and army colour, when sent (else the label split on " & ").
+    names: Array.isArray(s?.names)
+      ? s.names.slice(0, 16).map((n) => ({ text: String(n?.text ?? '').slice(0, 40), army: typeof n?.army === 'string' ? n.army.slice(0, 4) : undefined }))
+      : undefined,
   }));
   const points = (b.points || [])
     .slice(-600)

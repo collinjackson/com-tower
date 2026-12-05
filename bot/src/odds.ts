@@ -5,7 +5,8 @@
  *   -> {"day": 9, "team": false, "sides": [{"players": [...], "chance": 0.62}, ...], "rough": false, "note"?: string}
  * The URL is STRATEGY_ODDS_URL if set, else STRATEGY_NOTE_URL with its trailing "/note" made "/odds".
  */
-export type OddsSide = { players: string[]; chance: number; army?: string };
+/** armies: each player's army code, in the order of players (team games give each player one). */
+export type OddsSide = { players: string[]; chance: number; army?: string; armies?: (string | null)[] };
 export type OddsPoint = { day: number; chances: number[] };
 export type Odds = { day?: number; team?: boolean; sides: OddsSide[]; rough?: boolean; note?: string; history?: OddsPoint[] };
 
@@ -43,6 +44,22 @@ export async function fetchOdds(gameId: string | number, config = oddsConfig(), 
   }
 }
 
+/** A side's names for the chart, one per line in each player's army colour; a repeated name is
+ *  listed once with a count ("FlakBot ×6") in its colour if all its copies share one, else the side's. */
+export function chartNames(s: OddsSide): Array<{ text: string; army?: string }> {
+  const by = new Map<string, Set<string>>();
+  s.players.forEach((p, i) => {
+    const set = by.get(p) ?? new Set<string>();
+    set.add(s.armies?.[i] || s.army || '');
+    by.set(p, set);
+  });
+  return [...by].map(([p, armies]) => {
+    const n = s.players.filter((q) => q === p).length;
+    const army = armies.size === 1 ? [...armies][0] || undefined : s.army;
+    return { text: n > 1 ? `${p} ×${n}` : p, ...(army ? { army } : {}) };
+  });
+}
+
 /** Repeated names once, with a count: "FlakBot ×6". */
 export function sideNames(players: string[]): string {
   const counts = new Map<string, number>();
@@ -78,7 +95,7 @@ export async function oddsChart(o: Odds, gameId: string | number, gameName: stri
       body: JSON.stringify({
         title: `FlakIntelligence's odds — ${gameName || `game ${gameId}`}`,
         subtitle: `Day ${Math.min(...days)}–${Math.max(...days)} · ${o.team ? 'one point a day' : 'each recorded turn'}`,
-        sides: o.sides.map((s) => ({ label: sideNames(s.players), army: s.army })),
+        sides: o.sides.map((s) => ({ label: sideNames(s.players), army: s.army, names: chartNames(s) })),
         points,
       }),
       signal: AbortSignal.timeout(15000),

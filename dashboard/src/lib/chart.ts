@@ -314,7 +314,7 @@ function buildSnapshotPng(opts: {
 export function buildOddsPng(opts: {
   title: string;
   subtitle?: string;
-  sides: Array<{ label: string; army?: string }>;
+  sides: Array<{ label: string; army?: string; names?: Array<{ text: string; army?: string }> }>;
   points: Array<{ day: number; chances: number[] }>;
   width?: number;
   height?: number;
@@ -345,8 +345,15 @@ export function buildOddsPng(opts: {
   // Each side's label is a short list at the right: its chance now, then one name per line (a
   // team's "a & b & c" would run off the chart on one line).
   ctx.font = `11px ${FONT}`;
-  const labels = opts.sides.map((s, i) => [`${last ? Math.round(last.chances[i] * 100) : 0}%`, ...s.label.split(' & ').map((n) => n.trim()).filter(Boolean)]);
-  const labelW = Math.min(170, Math.max(60, ...labels.flat().map((t) => ctx.measureText(t).width)));
+  // A name is in its player's own army colour when sent (team games: each player has one), else
+  // the side's.
+  const labels = opts.sides.map((s, i) => [
+    { text: `${last ? Math.round(last.chances[i] * 100) : 0}%`, color: colors[i] },
+    ...(s.names?.length ? s.names : s.label.split(' & ').map((text) => ({ text: text.trim(), army: undefined as string | undefined })))
+      .filter((n) => n.text)
+      .map((n) => ({ text: n.text, color: n.army && ARMY_COLORS[n.army] ? fitToSurface(ARMY_COLORS[n.army], SURFACE) : colors[i] })),
+  ]);
+  const labelW = Math.min(170, Math.max(60, ...labels.flat().map((t) => ctx.measureText(t.text).width)));
   const M = { top: 54, right: Math.ceil(labelW) + 22, bottom: 44, left: 56 };
   const plotW = W - M.left - M.right;
   const plotH = H - M.top - M.bottom;
@@ -420,7 +427,7 @@ export function buildOddsPng(opts: {
     const mid = start + last.chances[s] / 2;
     start += last.chances[s];
     const lines = labels[s];
-    return { lines, color: colors[s], h: lines.length * LINE, top: y(mid) - (lines.length * LINE) / 2 };
+    return { lines, h: lines.length * LINE, top: y(mid) - (lines.length * LINE) / 2 };
   });
   blocks.sort((a, b) => a.top - b.top);
   let floor = M.top - 6;
@@ -431,10 +438,10 @@ export function buildOddsPng(opts: {
   for (const b of blocks) {
     b.lines.forEach((line, j) => {
       ctx.font = j === 0 ? `bold 12px ${FONT}` : `11px ${FONT}`;
-      ctx.fillStyle = b.color;
-      let t = line;
+      ctx.fillStyle = line.color;
+      let t = line.text;
       while (t.length > 4 && ctx.measureText(t).width > labelW) t = t.slice(0, -2);
-      if (t !== line) t = t.replace(/.{1}$/, '…');
+      if (t !== line.text) t = t.replace(/.{1}$/, '…');
       ctx.fillText(t, M.left + plotW + 10, b.top + j * LINE + 10);
     });
   }
