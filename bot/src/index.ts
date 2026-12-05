@@ -463,7 +463,8 @@ async function resolveCurrentPlayerName(gameId: string): Promise<string | undefi
  *  service has one; fetched alongside the rest. Fun mode off means no reel at all (2026-11-30: the
  *  reel used to be fetched whatever /fun said, so a chat with fun off still got reels). Reminders keep theirs.
  *  With a reel the text is only the game link (the picture says the rest: "cut the text entirely because
- *  a picture tells 1000 words"). If the reel failed, the text is a fail whale instead; if the service
+ *  a picture tells 1000 words"). If the reel failed, the text is a fail whale instead, with no image (the
+ *  render's chart is from an earlier sample and read as stale next to the whale); if the service
  *  had no finished turn to record (day 1, before anyone has moved), the plain ping goes out with no image. */
 async function buildMessage(
   gameId: string,
@@ -483,7 +484,7 @@ async function buildMessage(
   if (r === NO_REEL) return { ...base, imageUrl: undefined, imageData: undefined };
   const whale = failWhale(gameLink(gameId), meta.playerName || meta.socketPlayerName);
   return r ? { ...base, text: gameLink(gameId), fallbackText: whale, imageUrl: undefined, imageData: r.dataB64, imageContentType: r.contentType, imageFilename: r.filename }
-    : { ...base, text: whale, leadMention: true };
+    : { ...base, text: whale, leadMention: true, imageUrl: undefined, imageData: undefined, imageContentType: undefined, imageFilename: undefined };
 }
 
 /** The game's reel, sent the caption lines its earlier reels showed (Firestore reelCaptions/{gameId})

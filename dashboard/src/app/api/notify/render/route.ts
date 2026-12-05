@@ -55,8 +55,9 @@ function holoGrain(w: number, h: number, [gr, gg, gb]: [number, number, number])
 
 /** The turn ping's featured chart: the stat that moved most over the last round (never the one
  *  featured last time), as an animated GIF with each player's soldier riding their line. Null
- *  until a game has a few recorded turns; the ping then keeps its hologram. Best-effort. */
-async function featuredChart(gameId: string): Promise<{ data: Buffer; metric: FeaturedMetric } | null> {
+ *  until a game has a few recorded turns, or when none is from the ping's day (a stale chart
+ *  misleads); the ping then keeps its hologram. Best-effort. */
+async function featuredChart(gameId: string, day?: number): Promise<{ data: Buffer; metric: FeaturedMetric } | null> {
   if (!adminAvailable) return null;
   const db = getAdminDb();
   const gameRef = db.collection('games').doc(gameId);
@@ -65,6 +66,9 @@ async function featuredChart(gameId: string): Promise<{ data: Buffer; metric: Fe
     gameRef.get(),
   ]);
   const docs = settledSamples(snap.docs.map((d) => d.data() as TurnSampleDoc));
+  // Stale data makes a misleading chart: without a sample from the ping's day, send none.
+  const latest = Math.max(-Infinity, ...docs.map((d) => d.day!));
+  if (day && latest < day) return null;
   const byMetric: Partial<Record<FeaturedMetric, Series[]>> = {};
   for (const m of FEATURED_METRICS) byMetric[m] = samplesToSeries(docs, m);
   const previous = (game.data() as { lastFeaturedMetric?: string } | undefined)?.lastFeaturedMetric;
@@ -142,7 +146,7 @@ export async function POST(req: NextRequest) {
     // A chart of how the game is going comes first; the hologram is the fallback.
     if (enableFun && gameId) {
       try {
-        const chart = await featuredChart(gameId);
+        const chart = await featuredChart(gameId, typeof day === 'number' ? day : undefined);
         if (chart) {
           imageData = chart.data.toString('base64');
           imageContentType = 'image/gif';
