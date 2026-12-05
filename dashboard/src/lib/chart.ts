@@ -305,3 +305,130 @@ function buildSnapshotPng(opts: {
 
   return canvas.toBuffer('image/png');
 }
+
+/**
+ * Each side's chance to win over the game, stacked to 100%: one band per side (a team, or a
+ * player in a 1v1) in its army colour, so the split reads at any point and the bands always fill
+ * the chart. Points are evenly spaced in recorded order, labelled by day.
+ */
+export function buildOddsPng(opts: {
+  title: string;
+  subtitle?: string;
+  sides: Array<{ label: string; army?: string }>;
+  points: Array<{ day: number; chances: number[] }>;
+  width?: number;
+  height?: number;
+}): Buffer {
+  ensureFont();
+  const SCALE = 2;
+  const W = opts.width ?? 900;
+  const H = opts.height ?? 470;
+  const canvas = createCanvas(W * SCALE, H * SCALE);
+  const ctx = canvas.getContext('2d') as SKRSContext2D;
+  ctx.scale(SCALE, SCALE);
+  ctx.fillStyle = SURFACE;
+  ctx.fillRect(0, 0, W, H);
+
+  // Each point normalised to sum to 1 (rounding can leave it a hair off).
+  const pts = opts.points
+    .map((p) => {
+      const c = opts.sides.map((_, i) => Math.max(0, Number(p.chances[i]) || 0));
+      const sum = c.reduce((a, b) => a + b, 0);
+      return sum > 0 ? { day: p.day, chances: c.map((v) => v / sum) } : null;
+    })
+    .filter((p): p is { day: number; chances: number[] } => !!p);
+  // One point: a flat band, so it still reads as a split.
+  const series = pts.length === 1 ? [pts[0], pts[0]] : pts;
+
+  const colors = opts.sides.map((s) => fitToSurface((s.army && ARMY_COLORS[s.army]) || DEFAULT_ARMY_COLOR, SURFACE));
+  const last = series[series.length - 1];
+  ctx.font = `11px ${FONT}`;
+  const labels = opts.sides.map((s, i) => `${s.label}  ${last ? Math.round(last.chances[i] * 100) : 0}%`);
+  const labelW = Math.min(220, Math.max(80, ...labels.map((t) => ctx.measureText(t).width)));
+  const M = { top: 54, right: Math.ceil(labelW) + 22, bottom: 44, left: 56 };
+  const plotW = W - M.left - M.right;
+  const plotH = H - M.top - M.bottom;
+
+  ctx.textAlign = 'left';
+  ctx.font = `15px ${FONT}`;
+  ctx.fillStyle = INK;
+  ctx.fillText(opts.title, M.left, 26);
+  if (opts.subtitle) {
+    ctx.font = `11px ${FONT}`;
+    ctx.fillStyle = INK_MUTED;
+    ctx.fillText(opts.subtitle, M.left, 43);
+  }
+  if (!series.length) {
+    ctx.font = `14px ${FONT}`;
+    ctx.fillStyle = INK_MUTED;
+    ctx.textAlign = 'center';
+    ctx.fillText('No odds recorded yet', W / 2, H / 2);
+    return canvas.toBuffer('image/png');
+  }
+
+  const x = (i: number) => M.left + (series.length === 1 ? 0 : (i / (series.length - 1)) * plotW);
+  const y = (v: number) => M.top + plotH - v * plotH;
+
+  // Bands, bottom up: side 0 at the bottom.
+  let below = series.map(() => 0);
+  opts.sides.forEach((_, s) => {
+    const above = series.map((p, i) => below[i] + p.chances[s]);
+    ctx.fillStyle = colors[s];
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    series.forEach((_, i) => (i ? ctx.lineTo(x(i), y(above[i])) : ctx.moveTo(x(i), y(above[i]))));
+    for (let i = series.length - 1; i >= 0; i--) ctx.lineTo(x(i), y(below[i]));
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    below = above;
+  });
+
+  // 25% gridlines over the bands, faint, with the even split stronger.
+  ctx.font = `10px ${FONT}`;
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+    ctx.strokeStyle = v === 0.5 ? 'rgba(18,20,15,0.75)' : 'rgba(18,20,15,0.35)';
+    ctx.lineWidth = v === 0.5 ? 1.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(M.left, y(v));
+    ctx.lineTo(M.left + plotW, y(v));
+    ctx.stroke();
+    ctx.fillStyle = INK_MUTED;
+    ctx.textAlign = 'right';
+    ctx.fillText(`${Math.round(v * 100)}%`, M.left - 8, y(v) + 3.5);
+  }
+
+  // Day labels under the first point of each day, thinned so they never collide.
+  ctx.textAlign = 'center';
+  ctx.fillStyle = INK_MUTED;
+  let lastX = -Infinity;
+  series.forEach((p, i) => {
+    if (i > 0 && series[i - 1].day === p.day) return;
+    if (x(i) - lastX < 28) return;
+    lastX = x(i);
+    ctx.fillText(String(p.day), x(i), M.top + plotH + 18);
+  });
+  ctx.fillText('Day', M.left + plotW / 2, H - 8);
+
+  // Labels at the right, each beside the middle of its band at the latest point.
+  let start = 0;
+  const slots = opts.sides.map((_, s) => {
+    const mid = start + last.chances[s] / 2;
+    start += last.chances[s];
+    return { yWanted: y(mid), text: labels[s], color: colors[s] };
+  });
+  slots.sort((a, b) => a.yWanted - b.yWanted);
+  ctx.textAlign = 'left';
+  ctx.font = `11px ${FONT}`;
+  let prev = -Infinity;
+  for (const slot of slots) {
+    const ly = Math.max(slot.yWanted, prev + 14);
+    prev = ly;
+    ctx.fillStyle = slot.color;
+    let t = slot.text;
+    while (t.length > 4 && ctx.measureText(t).width > labelW) t = t.slice(0, -2);
+    if (t !== slot.text) t = t.replace(/.{1}$/, '…');
+    ctx.fillText(t, M.left + plotW + 10, ly + 3.5);
+  }
+  return canvas.toBuffer('image/png');
+}

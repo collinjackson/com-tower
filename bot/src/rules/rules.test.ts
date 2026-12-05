@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRulesArgs, takeRulesQuota } from './args.ts';
-import { formatOdds, oddsConfig } from '../odds.ts';
+import { formatOdds, oddsChart, oddsConfig } from '../odds.ts';
 
 test('parseRulesArgs: question, wrong, empty', () => {
   assert.deepEqual(parseRulesArgs([]), { kind: 'empty' });
@@ -25,4 +25,18 @@ test('odds: URL from the note URL, and the reply line', () => {
     "FlakIntelligence's odds, day 9: A 62% · B & C 38% (rough: trained on 1v1)");
   assert.equal(formatOdds({ day: 4, sides: [{ players: ['A', 'B'], chance: 0.16 }, { players: ['Bot', 'Bot', 'Bot'], chance: 0.84 }] }),
     "FlakIntelligence's odds, day 4: A & B 16% · Bot ×3 84%");
+});
+
+test('oddsChart: history plus today, posted to the dashboard; nothing without two points', async () => {
+  let sent: any;
+  const f = (async (u: string, init: RequestInit) => { sent = { u: String(u), body: JSON.parse(init.body as string) }; return new Response(new Uint8Array([1, 2])); }) as unknown as typeof fetch;
+  const o = { day: 4, team: true, sides: [{ players: ['A', 'B'], chance: 0.3, army: 'os' }, { players: ['Bot', 'Bot'], chance: 0.7, army: 'bh' }],
+    history: [{ day: 2, chances: [0.5, 0.5] }, { day: 3, chances: [0.4, 0.6] }] };
+  const png = await oddsChart(o, 7, 'A game', 'https://dash.example/api/notify/render', f);
+  assert.deepEqual([...png!], [1, 2]);
+  assert.equal(sent.u, 'https://dash.example/api/chart/odds');
+  assert.deepEqual(sent.body.points.map((p: any) => p.day), [2, 3, 4]);
+  assert.deepEqual(sent.body.sides, [{ label: 'A & B', army: 'os' }, { label: 'Bot ×2', army: 'bh' }]);
+  assert.equal(await oddsChart({ ...o, history: [] }, 7, undefined, 'https://dash.example/x', f), null);
+  assert.equal(await oddsChart({ ...o, history: undefined }, 7, undefined, 'https://dash.example/x', f), null);
 });

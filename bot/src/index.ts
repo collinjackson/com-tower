@@ -17,7 +17,7 @@ import { failWhale, fetchRecap, fetchReel, NO_REEL, probeRecap, RECAP_BUSY, reel
 import { extractGameIdFromArg, parseRecapArgs, RECAP_NEW_GAMES_PER_DAY, takeRecapQuota, type RecapQuota } from './recap.js';
 import { commandName, setAnalyticsPlatform, track } from './analytics.js';
 import { answerRules, parseRulesArgs, RULES_PER_DAY, takeRulesQuota, type RulesQuota, type ScenarioLog } from './rules/index.js';
-import { fetchOdds, formatOdds, ODDS_UNAVAILABLE } from './odds.js';
+import { fetchOdds, formatOdds, oddsChart, oddsConfig, ODDS_UNAVAILABLE } from './odds.js';
 import { languageList, languageOf, languagesOf, parseLanguage } from './language.js';
 import { SendRetries, sameTurn } from './retry.js';
 import { describeNotify, namedKey, notifyMode, parseNotifyArg, reelSince, reelWanted, shouldPing, type NotifyMode, type TurnRef } from './notify-policy.js';
@@ -1713,7 +1713,7 @@ async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
     return;
   }
   if (cmd === '/odds') {
-    await handleOdds(reply, args, gg?.gameId);
+    await handleOdds(reply, args, gg?.gameId, (t, a) => sendGroupRaw(groupId, t, undefined, a));
     return;
   }
 
@@ -2110,7 +2110,7 @@ async function handleDmCommand(env: any, text: string): Promise<void> {
     return;
   }
   if (cmd === '/odds') {
-    await handleOdds(reply, args);
+    await handleOdds(reply, args, undefined, (t, a) => sendDirect(to, t, a));
     return;
   }
   if (cmd === '/turntime' || cmd === '/clock' || cmd === '/thinktime') {
@@ -2334,8 +2334,9 @@ async function handleRules(key: string, reply: (t: string) => Promise<unknown>, 
   await reply(a.text);
 }
 
-/** /odds [game]: the strategy service's win chances for the watched game, or the game named. */
-async function handleOdds(reply: (t: string) => Promise<unknown>, args: string[], watched?: string): Promise<void> {
+/** /odds [game]: the strategy service's win chances for the watched game, or the game named, with a
+ *  chart of them over the game when the service has a history. */
+async function handleOdds(reply: (t: string) => Promise<unknown>, args: string[], watched?: string, send?: RecapSend): Promise<void> {
   const named = args[0] ? extractGameIdFromArg(args[0]) : undefined;
   if (args[0] && !named) {
     await reply(`Usage: /odds [AWBW game link or id] ("${args[0]}" isn't a game).`);
@@ -2346,8 +2347,18 @@ async function handleOdds(reply: (t: string) => Promise<unknown>, args: string[]
     await reply('Which game? /odds <AWBW game link or id> (or run /game <link> to watch one here).');
     return;
   }
-  const o = await fetchOdds(gameId);
-  await reply(o ? formatOdds(o) : ODDS_UNAVAILABLE);
+  const o = await fetchOdds(gameId, oddsConfig(), fetch, 30000, true);
+  if (!o) {
+    await reply(ODDS_UNAVAILABLE);
+    return;
+  }
+  const text = formatOdds(o);
+  const png = send ? await oddsChart(o, gameId, await loadGameName(gameId).catch(() => undefined), renderUrl) : null;
+  if (png && send) {
+    await send(text, { dataB64: png.toString('base64'), contentType: 'image/png', filename: `odds-${gameId}.png` });
+    return;
+  }
+  await reply(text);
 }
 
 /** Counts a new (not archived) game against the chat's daily recap cap, in a transaction so two
