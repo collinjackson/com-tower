@@ -342,9 +342,11 @@ export function buildOddsPng(opts: {
 
   const colors = opts.sides.map((s) => fitToSurface((s.army && ARMY_COLORS[s.army]) || DEFAULT_ARMY_COLOR, SURFACE));
   const last = series[series.length - 1];
+  // Each side's label is a short list at the right: its chance now, then one name per line (a
+  // team's "a & b & c" would run off the chart on one line).
   ctx.font = `11px ${FONT}`;
-  const labels = opts.sides.map((s, i) => `${s.label}  ${last ? Math.round(last.chances[i] * 100) : 0}%`);
-  const labelW = Math.min(220, Math.max(80, ...labels.map((t) => ctx.measureText(t).width)));
+  const labels = opts.sides.map((s, i) => [`${last ? Math.round(last.chances[i] * 100) : 0}%`, ...s.label.split(' & ').map((n) => n.trim()).filter(Boolean)]);
+  const labelW = Math.min(170, Math.max(60, ...labels.flat().map((t) => ctx.measureText(t).width)));
   const M = { top: 54, right: Math.ceil(labelW) + 22, bottom: 44, left: 56 };
   const plotW = W - M.left - M.right;
   const plotH = H - M.top - M.bottom;
@@ -410,25 +412,31 @@ export function buildOddsPng(opts: {
   });
   ctx.fillText('Day', M.left + plotW / 2, H - 8);
 
-  // Labels at the right, each beside the middle of its band at the latest point.
+  // Labels at the right, each block centred beside its band at the latest point, pushed apart
+  // so blocks never overlap and kept inside the chart.
+  const LINE = 13;
   let start = 0;
-  const slots = opts.sides.map((_, s) => {
+  const blocks = opts.sides.map((_, s) => {
     const mid = start + last.chances[s] / 2;
     start += last.chances[s];
-    return { yWanted: y(mid), text: labels[s], color: colors[s] };
+    const lines = labels[s];
+    return { lines, color: colors[s], h: lines.length * LINE, top: y(mid) - (lines.length * LINE) / 2 };
   });
-  slots.sort((a, b) => a.yWanted - b.yWanted);
+  blocks.sort((a, b) => a.top - b.top);
+  let floor = M.top - 6;
+  for (const b of blocks) { b.top = Math.max(b.top, floor); floor = b.top + b.h + 6; }
+  let ceil = H - 6;   // overflowed at the bottom: shift up from there
+  for (const b of [...blocks].reverse()) { b.top = Math.min(b.top, ceil - b.h); ceil = b.top - 6; }
   ctx.textAlign = 'left';
-  ctx.font = `11px ${FONT}`;
-  let prev = -Infinity;
-  for (const slot of slots) {
-    const ly = Math.max(slot.yWanted, prev + 14);
-    prev = ly;
-    ctx.fillStyle = slot.color;
-    let t = slot.text;
-    while (t.length > 4 && ctx.measureText(t).width > labelW) t = t.slice(0, -2);
-    if (t !== slot.text) t = t.replace(/.{1}$/, '…');
-    ctx.fillText(t, M.left + plotW + 10, ly + 3.5);
+  for (const b of blocks) {
+    b.lines.forEach((line, j) => {
+      ctx.font = j === 0 ? `bold 12px ${FONT}` : `11px ${FONT}`;
+      ctx.fillStyle = b.color;
+      let t = line;
+      while (t.length > 4 && ctx.measureText(t).width > labelW) t = t.slice(0, -2);
+      if (t !== line) t = t.replace(/.{1}$/, '…');
+      ctx.fillText(t, M.left + plotW + 10, b.top + j * LINE + 10);
+    });
   }
   return canvas.toBuffer('image/png');
 }
