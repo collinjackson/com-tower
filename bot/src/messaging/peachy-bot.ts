@@ -58,7 +58,7 @@ export const PEACHY_COMMANDS: ReadonlyArray<readonly [string, CommandOptions]> =
   ['sync', { description: 'Check AWBW now and post a missed turn' }],
   ['reel', { description: "Record the last turn's video again and post it" }],
   ['recap', { description: 'The game so far in its biggest moments, as one video', blanks: '[game] [fresh]', worksInDm: true }],
-  ['odds', { description: "FlakIntelligence's win chances for the game", blanks: '[game]', worksInDm: true }],
+  ['odds', { description: "Com Tower's win chances for the game", blanks: '[game]', worksInDm: true }],
   ['rules', { description: 'An AWBW rules question, answered from the rules docs and a rules engine', blanks: '<question | wrong …>', worksInDm: true }],
   ['stop', { description: 'Stop watching (mod)' }],
   ['ping', { description: 'Check that Com Tower hears you', worksInDm: true }],

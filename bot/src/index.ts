@@ -1484,7 +1484,7 @@ const HELP_TEXT =
   '/reel                — record the last turn\'s video again and post it (after a fix)\n' +
   '/recap [game] [fresh] — the game so far in its biggest moments, as one video (a few minutes);\n' +
   '                       name any AWBW game (link or id) to recap that one instead\n' +
-  '/odds [game]         — FlakIntelligence\'s win chances for the game (or any AWBW game named)\n' +
+  '/odds [game]         — Com Tower\'s win chances for the game (or any AWBW game named)\n' +
   '/rules <question>    — an AWBW rules question, answered from the rules docs and a rules engine;\n' +
   '                       /rules wrong <what\'s wrong> flags the last answer\n' +
   '/stop                — stop watching (mod)\n' +
@@ -2061,7 +2061,7 @@ const DM_HELP =
   '     — chart the game (armyValue, unitValue, funds, income, properties, unitCount)\n' +
   '/turntime <awbw link or game id> — how long each player takes per turn\n' +
   '/recap <awbw link or game id> [fresh] — the game in its biggest moments, as one video\n' +
-  '/odds <awbw link or game id> — FlakIntelligence\'s win chances for the game\n' +
+  '/odds <awbw link or game id> — Com Tower\'s win chances for the game\n' +
   '/rules <question> — an AWBW rules question, answered from the rules docs and a rules engine\n' +
   '     (/rules wrong <what\'s wrong> flags the last answer)\n' +
   '/ping — connectivity check\n' +

@@ -67,11 +67,11 @@ export function sideNames(players: string[]): string {
   return [...counts].map(([p, n]) => (n > 1 ? `${p} ×${n}` : p)).join(' & ');
 }
 
-/** "FlakIntelligence's odds, day 9: Red Fire 62% · Blue Moon 38%". No caveats: the service's
+/** "Com Tower's odds, day 9: Red Fire 62% · Blue Moon 38%". No caveats: the service's
  *  rough flag and note are left out (2026-12-05: "everything is rough"). */
 export function formatOdds(o: Odds): string {
   const sides = o.sides.map((s) => `${sideNames(s.players)} ${Math.round(s.chance * 100)}%`).join(' · ');
-  return `FlakIntelligence's odds${o.day ? `, day ${o.day}` : ''}: ${sides}`;
+  return `Com Tower's odds${o.day ? `, day ${o.day}` : ''}: ${sides}`;
 }
 
 export const ODDS_UNAVAILABLE = "Odds aren't available right now.";
@@ -93,7 +93,7 @@ export async function oddsChart(o: Odds, gameId: string | number, gameName: stri
       headers: { 'Content-Type': 'application/json',
         ...(bypass ? { 'x-vercel-protection-bypass': bypass, cookie: `x-vercel-protection-bypass=${bypass}` } : {}) },
       body: JSON.stringify({
-        title: `FlakIntelligence's odds — ${gameName || `game ${gameId}`}`,
+        title: `Com Tower's odds — ${gameName || `game ${gameId}`}`,
         subtitle: `Day ${Math.min(...days)}–${Math.max(...days)} · ${o.team ? 'one point a day' : 'each recorded turn'}`,
         sides: o.sides.map((s) => ({ label: sideNames(s.players), army: s.army, names: chartNames(s) })),
         points,

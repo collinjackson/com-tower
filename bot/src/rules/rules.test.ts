@@ -22,9 +22,9 @@ test('odds: URL from the note URL, and the reply line', () => {
   assert.deepEqual(oddsConfig({ STRATEGY_NOTE_URL: 'https://x.example/note', STRATEGY_NOTE_TOKEN: 't' }), { url: 'https://x.example/odds', token: 't' });
   assert.equal(oddsConfig({}), null);
   assert.equal(formatOdds({ day: 9, sides: [{ players: ['A'], chance: 0.62 }, { players: ['B', 'C'], chance: 0.38 }], rough: true, note: 'pooled' }),
-    "FlakIntelligence's odds, day 9: A 62% · B & C 38%");
+    "Com Tower's odds, day 9: A 62% · B & C 38%");
   assert.equal(formatOdds({ day: 4, sides: [{ players: ['A', 'B'], chance: 0.16 }, { players: ['Bot', 'Bot', 'Bot'], chance: 0.84 }] }),
-    "FlakIntelligence's odds, day 4: A & B 16% · Bot ×3 84%");
+    "Com Tower's odds, day 4: A & B 16% · Bot ×3 84%");
 });
 
 test('oddsChart: history plus today, posted to the dashboard; nothing without two points', async () => {
