@@ -22,7 +22,7 @@ export type RulesTool = {
 const unitSchema = z.object({
   id: z.number().int().describe('Unit id, unique in the scenario'),
   owner: z.number().int().describe('Player id (1 or 2 unless you list players)'),
-  kind: z.string().describe('Unit name as in libaw: Infantry, Mech, Tank, Md.Tank, Neotank, Mega Tank, Recon, APC, Artillery, Rocket, Anti-Air, Missile, Piperunner, Fighter, Bomber, B-Copter, T-Copter, Stealth, Black Bomb, Battleship, Cruiser, Lander, Sub, Black Boat, Carrier'),
+  kind: z.string().describe('Unit name: Infantry, Mech, Tank, Md.Tank, Neotank, Mega Tank, Recon, APC, Artillery, Rocket, Anti-Air, Missile, Piperunner, Fighter, Bomber, B-Copter, T-Copter, Stealth, Black Bomb, Battleship, Cruiser, Lander, Sub, Black Boat, Carrier'),
   x: z.number().int(),
   y: z.number().int(),
   hp: z.number().int().min(1).max(100).optional().describe('Internal HP 1-100 (displayed HP is this /10 rounded up). Default 100'),
@@ -107,7 +107,7 @@ export function rulesTools(log: ScenarioLog[] = []): RulesTool[] {
   return [
     tool(
       'search_rules',
-      "Keyword search over libaw's AWBW rules docs (unit/terrain/CO tables, rules findings checked against recorded AWBW games, rules cases). Call this for any rules question to find what libaw says, using the words AWBW players would use (unit names, \"unload\", \"capture\", \"fuel\", \"luck\", CO names). Returns the best-matching snippets with the doc each came from.",
+      "Keyword search over the AWBW rules docs (unit/terrain/CO tables, rules findings checked against recorded AWBW games, rules cases). Call this for any rules question to find what the docs say, using the words AWBW players would use (unit names, \"unload\", \"capture\", \"fuel\", \"luck\", CO names). Returns the best-matching snippets with the doc each came from.",
       z.object({ query: z.string().describe('Keywords, e.g. "lander unload sea" or "Sonja counter"') }),
       async ({ query }) => {
         const hits = searchRules(query, 5);
@@ -116,13 +116,13 @@ export function rulesTools(log: ScenarioLog[] = []): RulesTool[] {
     ),
     tool(
       'unit_or_terrain_data',
-      'Exact libaw data for one unit (cost, move, move type, fuel, ammo, vision, range, second weapon, base damage against and from every unit), one CO (day-to-day effects and powers), or a terrain (movement cost per move type, defence stars, terrain ids for scenarios). Call this before quoting a number.',
+      'Exact AWBW data for one unit (cost, move, move type, fuel, ammo, vision, range, second weapon, base damage against and from every unit), one CO (day-to-day effects and powers), or a terrain (movement cost per move type, defence stars, terrain ids for scenarios). Call this before quoting a number.',
       z.object({ name: z.string().describe('A unit, CO or terrain name, e.g. "Mega Tank", "Sami", "Shoal", "Pipe Seam"') }),
       async ({ name }) => JSON.stringify(lookupData(name))
     ),
     tool(
       'run_scenario',
-      `Runs libaw's AWBW engine on a small position you describe. Call this whenever the question is whether something is legal or what an action does (damage, capture, loading/unloading, supply, joining, powers, fuel). Build the smallest board that shows the rule; coordinates are [x, y] from the top left. Anything left out takes its usual value: Plains, full HP/fuel/ammo, players 1 and 2 with No CO, player 1 to move. Optional queries look at the starting position (legal: every legal action; options: the menu for a unit moved to x,y; reach: where a unit can move and attack; build_menu: what a property builds). Then each action runs in order, stopping at the first the engine refuses (the refusal says why). Attacks also report the HP range from lowest to highest luck. Results list every unit and player after each action (hp is internal 1-100).\n\n${EXAMPLES}`,
+      `Runs an AWBW rules engine on a small position you describe. Call this whenever the question is whether something is legal or what an action does (damage, capture, loading/unloading, supply, joining, powers, fuel). Build the smallest board that shows the rule; coordinates are [x, y] from the top left. Anything left out takes its usual value: Plains, full HP/fuel/ammo, players 1 and 2 with No CO, player 1 to move. Optional queries look at the starting position (legal: every legal action; options: the menu for a unit moved to x,y; reach: where a unit can move and attack; build_menu: what a property builds). Then each action runs in order, stopping at the first the engine refuses (the refusal says why). Attacks also report the HP range from lowest to highest luck. Results list every unit and player after each action (hp is internal 1-100).\n\n${EXAMPLES}`,
       z.object({
         scenario: scenarioSchema,
         actions: z.array(actionSchema).optional().describe('Actions in order, for the player to move'),

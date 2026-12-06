@@ -1485,7 +1485,7 @@ const HELP_TEXT =
   '/recap [game] [fresh] — the game so far in its biggest moments, as one video (a few minutes);\n' +
   '                       name any AWBW game (link or id) to recap that one instead\n' +
   '/odds [game]         — FlakIntelligence\'s win chances for the game (or any AWBW game named)\n' +
-  '/rules <question>    — an AWBW rules question, answered from libaw\'s rules docs and engine;\n' +
+  '/rules <question>    — an AWBW rules question, answered from the rules docs and a rules engine;\n' +
   '                       /rules wrong <what\'s wrong> flags the last answer\n' +
   '/stop                — stop watching (mod)\n' +
   '/ping                — connectivity check';
@@ -2062,7 +2062,7 @@ const DM_HELP =
   '/turntime <awbw link or game id> — how long each player takes per turn\n' +
   '/recap <awbw link or game id> [fresh] — the game in its biggest moments, as one video\n' +
   '/odds <awbw link or game id> — FlakIntelligence\'s win chances for the game\n' +
-  '/rules <question> — an AWBW rules question, answered from libaw\'s rules docs and engine\n' +
+  '/rules <question> — an AWBW rules question, answered from the rules docs and a rules engine\n' +
   '     (/rules wrong <what\'s wrong> flags the last answer)\n' +
   '/ping — connectivity check\n' +
   '\n' +
@@ -2292,7 +2292,7 @@ async function handleRules(key: string, reply: (t: string) => Promise<unknown>, 
   const p = parseRulesArgs(args);
   if (p.kind === 'empty') {
     await reply('Usage: /rules <an AWBW rules question>, e.g. /rules can a Lander unload on sea? ' +
-      "Answers come from libaw's rules docs and engine. /rules wrong <what's wrong> flags the last answer.");
+      "Answers come from AWBW rules docs and a rules engine. /rules wrong <what's wrong> flags the last answer.");
     return;
   }
   if (p.kind === 'wrong') {

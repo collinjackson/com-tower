@@ -136,7 +136,7 @@ export const DISCORD_COMMANDS: readonly CmdSpec[] = [
   { name: 'reel', description: "Record the last turn's video again and post it" },
   { name: 'recap', description: 'The game so far in its biggest moments, as one video', dm: true, options: [{ name: 'game', description: 'Any AWBW game (link or id): the watched one if left out', kind: 'text' }, { name: 'fresh', description: 'Cut it again from scratch', kind: 'flag', word: 'fresh' }] },
   { name: 'odds', description: "FlakIntelligence's win chances for the game", dm: true, options: [{ name: 'game', description: 'Any AWBW game (link or id): the watched one if left out', kind: 'text' }] },
-  { name: 'rules', description: "An AWBW rules question, answered from libaw's docs and engine", dm: true, options: [{ name: 'question', description: 'e.g. can a Lander unload on sea? ("wrong <what>" flags the last answer)', kind: 'text', required: true }] },
+  { name: 'rules', description: 'An AWBW rules question, answered from the rules docs and a rules engine', dm: true, options: [{ name: 'question', description: 'e.g. can a Lander unload on sea? ("wrong <what>" flags the last answer)', kind: 'text', required: true }] },
   { name: 'stop', description: 'Stop watching (mod)' },
   { name: 'ping', description: 'Check that Com Tower hears you', dm: true },
   { name: 'help', description: 'All commands', dm: true },
