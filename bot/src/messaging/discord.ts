@@ -154,17 +154,20 @@ export const DISCORD_COMMANDS: readonly CmdSpec[] = [
  *  commands that work in a DM, usable in a DM with the bot or any other DM, and installable to a person's
  *  account (User Install), so nobody needs to share a server with the bot. */
 export function discordCommandBodies(dmOnly = false): unknown[] {
-  return DISCORD_COMMANDS.filter((c) => !dmOnly || c.dm).map((c) => ({
+  // In DM mode /game is /watch (the DM handler takes both), so people who know /game find it.
+  return DISCORD_COMMANDS.filter((c) => !dmOnly || c.dm || c.name === 'game').map((c) => ({
     name: c.name,
-    description: c.description,
+    description: dmOnly && c.name === 'game' ? 'Ping you on your turns in an AWBW game (same as /watch)' : c.description,
     type: 1,
     contexts: dmOnly ? [CONTEXT_BOT_DM, CONTEXT_PRIVATE_CHANNEL] : c.dm ? [CONTEXT_GUILD, CONTEXT_BOT_DM] : [CONTEXT_GUILD],
     integration_types: dmOnly ? [INSTALL_GUILD, INSTALL_USER] : [INSTALL_GUILD],
+    // Discord drops text typed after a command unless it lands in a required option, so in DM
+    // mode the game is required (the bot's watched-game fallback still serves Signal and Peachy).
     options: (c.options || []).map((o) => ({
       name: o.name,
-      description: o.description,
+      description: dmOnly && o.name === 'game' && c.name !== 'unwatch' ? 'AWBW game link or id' : o.description,
       type: o.kind === 'user' ? OPT_USER : o.kind === 'flag' ? OPT_BOOLEAN : OPT_STRING,
-      required: !!o.required,
+      required: !!o.required || (dmOnly && o.name === 'game' && c.name !== 'unwatch'),
       ...(o.choices ? { choices: o.choices.map((v) => ({ name: v, value: v })) } : {}),
     })),
   }));

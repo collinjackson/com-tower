@@ -76,7 +76,11 @@ test('DM-only registers just the DM commands, for DMs, installable to an account
   const bodies = discordCommandBodies(true) as any[];
   const names = bodies.map((b) => b.name);
   for (const c of ['rules', 'odds', 'recap', 'stats', 'help', 'ping', 'watch', 'unwatch', 'iam', 'status']) assert.ok(names.includes(c), c);
-  for (const c of ['game', 'setplayer', 'stop']) assert.ok(!names.includes(c), c);
+  for (const c of ['setplayer', 'stop', 'remind']) assert.ok(!names.includes(c), c);
+  assert.ok(names.includes('game'));
+  for (const c of ['recap', 'odds', 'stats', 'turntime']) {
+    assert.equal(bodies.find((b) => b.name === c).options[0].required, true, c);
+  }
   for (const b of bodies) {
     assert.deepEqual(b.contexts, [1, 2], b.name);
     assert.deepEqual(b.integration_types, [0, 1], b.name);
