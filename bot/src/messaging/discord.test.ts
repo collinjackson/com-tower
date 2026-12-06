@@ -77,10 +77,6 @@ test('DM-only registers just the DM commands, for DMs, installable to an account
   const names = bodies.map((b) => b.name);
   for (const c of ['rules', 'odds', 'recap', 'stats', 'help', 'ping', 'watch', 'unwatch', 'iam', 'status']) assert.ok(names.includes(c), c);
   for (const c of ['game', 'setplayer', 'stop']) assert.ok(!names.includes(c), c);
-  for (const c of ['recap', 'odds', 'stats', 'turntime']) {
-    assert.equal(bodies.find((b) => b.name === c).options[0].required, true, c);
-  }
-  assert.equal(bodies.find((b) => b.name === 'unwatch').options[0].required, false);
   for (const b of bodies) {
     assert.deepEqual(b.contexts, [1, 2], b.name);
     assert.deepEqual(b.integration_types, [0, 1], b.name);

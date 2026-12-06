@@ -1636,6 +1636,7 @@ async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
   const { groupId, cmd, args, senderAci, senderNumber, senderName, mentions } = ctx;
   const reply = (t: string) => sendGroupReply(groupId, t);
   void track('command', { group: groupId }, { command: commandName(cmd) });
+  logCommand({ group: groupId }, senderName, [cmd, ...args].join(' '));
 
   if (cmd === '/ping') {
     await reply('🟢 pong — Com Tower can hear this group. Receiving is working.');
@@ -2260,16 +2261,59 @@ async function handleDmWatchCommand(env: any, to: string, cmd: string, args: str
 
 /** Commands sent straight to the bot rather than in a group. A DM has no bound game: anything
  *  game-specific names its game inline, and /watch sets up the person's own turn pings. */
+/** Every command people send, for the operator to read in the Firebase console (commandLog):
+ *  platform, group or DM, who, and the text as sent. Best effort; never blocks the command. */
+function logCommand(where: { group?: string; dm?: string }, who: string | undefined, text: string): void {
+  try {
+    void getFirestore()
+      .collection('commandLog')
+      .add({
+        platform: PLATFORM,
+        chat: where.group ? 'group' : 'dm',
+        chatId: where.group || where.dm || null,
+        who: who || null,
+        text: text.slice(0, 2000),
+        at: FieldValue.serverTimestamp(),
+      })
+      .catch((err) => console.warn('[commandLog] write failed', err?.message || err));
+  } catch (err) {
+    console.warn('[commandLog] write failed', err);
+  }
+}
+
+/** In a DM, a game command with no game falls back to the person's one watched game. Returns the
+ *  args to use, or a "which game?" reply when there's no single game to fall back on. */
+async function dmGameArgs(to: string, cmd: string, args: string[]): Promise<{ args: string[] } | { ask: string }> {
+  if (args.some((a) => extractGameIdFromArg(a))) return { args };
+  const watches = await dmWatches(to).catch(() => [] as GroupGame[]);
+  if (watches.length === 1 && watches[0].gameId) return { args: [watches[0].gameId, ...args] };
+  const usage = `${cmd} <AWBW game link or id>`;
+  return {
+    ask: watches.length
+      ? `Which game? ${usage}. You watch: ${watches.map((w) => w.gameId).join(', ')}`
+      : `Which game? ${usage} (on Discord, fill in the game field), or /watch a game to make it the default.`,
+  };
+}
+
 async function handleDmCommand(env: any, text: string): Promise<void> {
   const to: string | undefined = env?.sourceNumber || env?.sourceUuid;
   if (!to) return;
   const parts = text.trim().split(/\s+/);
   const cmd = parts[0].toLowerCase();
-  const args = parts.slice(1);
+  let args = parts.slice(1);
   const reply = (msg: string) => sendDirect(to, msg).catch(() => undefined);
   console.log(`[dm] command "${cmd}" from ${env.sourceName || to}`);
   void track('dm command', { dm: to }, { command: commandName(cmd) });
+  logCommand({ dm: to }, env.sourceName, text);
   if (await handleDmWatchCommand(env, to, cmd, args, reply)) return;
+  if (['/stats', '/recap', '/odds', '/turntime', '/clock', '/thinktime'].includes(cmd)) {
+    const g = await dmGameArgs(to, cmd === '/clock' || cmd === '/thinktime' ? '/turntime' : cmd, args);
+    if ('ask' in g) {
+      await reply(g.ask);
+      return;
+    }
+    args = g.args;
+  }
 
   if (cmd === '/ping') {
     await reply('🛰️ Com Tower online.');
