@@ -27,6 +27,7 @@ export async function POST(req: Request) {
       title: str(body.title, 120) || 'Turn time',
       subtitle: str(body.subtitle, 160),
       referenceMs: num(body.referenceMs) ?? null,
+      referenceLabel: str(body.referenceLabel, 20),
     });
     return new NextResponse(new Uint8Array(png), { headers: { 'Content-Type': 'image/png' } });
   } catch (err) {

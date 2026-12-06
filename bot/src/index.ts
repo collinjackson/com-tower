@@ -755,6 +755,41 @@ async function fetchReplayTurn(gameId: string, index: number): Promise<ClockSnap
   return replayToSnapshot(data);
 }
 
+/** The game's own limit on one turn, from its AWBW page: a live game's clock (Game Timer:
+ *  "5m + 2m/turn" is 7m for a turn) or else its Max Turn Time. Cached; undefined if unreadable. */
+const turnLimitCache = new Map<string, { ms: number; label: string } | null>();
+function parseSpanText(t: string): number | undefined {
+  let ms = 0;
+  let any = false;
+  for (const m of t.matchAll(/(\d+(?:\.\d+)?)\s*(d|h|m|s)\b/gi)) {
+    any = true;
+    ms += Number(m[1]) * ({ d: 86400000, h: 3600000, m: 60000, s: 1000 } as Record<string, number>)[m[2].toLowerCase()];
+  }
+  return any ? ms : undefined;
+}
+export function parseTurnLimit(html: string): { ms: number; label: string } | undefined {
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const maxTurnSec = Number(html.match(/const maxTurn = (\d+)/)?.[1]);
+  const maxTurnMs =
+    Number.isFinite(maxTurnSec) && maxTurnSec > 0
+      ? maxTurnSec * 1000
+      : parseSpanText(text.match(/Max Turn Time:\s*(\d+\s*(?:days?|d|hours?|h))/i)?.[1]?.replace(/days?/i, 'd').replace(/hours?/i, 'h') || '');
+  const timer = text.match(/Game Timer:\s*([0-9dhms ]+)\+\s*([0-9dhms ]+)\/turn/i);
+  if (timer) {
+    const bank = (parseSpanText(timer[1]) || 0) + (parseSpanText(timer[2]) || 0);
+    if (bank > 0) return { ms: maxTurnMs ? Math.min(bank, maxTurnMs) : bank, label: 'clock' };
+  }
+  return maxTurnMs ? { ms: maxTurnMs, label: 'limit' } : undefined;
+}
+async function fetchTurnLimit(gameId: string): Promise<{ ms: number; label: string } | undefined> {
+  if (turnLimitCache.has(gameId)) return turnLimitCache.get(gameId) || undefined;
+  const res = await fetch(`${AWBW_HTTP_BASE}/game.php?games_id=${gameId}`).catch(() => undefined);
+  if (!res?.ok) return undefined;
+  const limit = parseTurnLimit(await res.text());
+  turnLimitCache.set(gameId, limit || null);
+  return limit;
+}
+
 /** Who is holding up the game: every player's turn lengths, slowest first, as a caption and
  *  (when the renderer is reachable) a chart in each player's army colour. */
 async function buildTurnTimeReport(
@@ -765,6 +800,15 @@ async function buildTurnTimeReport(
   | { caption: string; attachment?: { dataB64: string; contentType: string; filename: string } }
   | undefined
 > {
+  // The dashed line: the reminder, unless the game's own turn limit is shorter (live games), or
+  // there's no reminder (a game nobody watches here).
+  let refMs = referenceMs;
+  let refLabel = 'reminder';
+  const limit = await fetchTurnLimit(gameId).catch(() => undefined);
+  if (limit && (refMs == null || limit.ms < refMs)) {
+    refMs = limit.ms;
+    refLabel = limit.label;
+  }
   const snaps = await loadClockSnapshots(gameId);
   // A live read: it times the current turn, and the whole round before it.
   const live = await resolveCurrentTurn(gameId).catch(() => undefined);
@@ -830,7 +874,8 @@ async function buildTurnTimeReport(
         body: JSON.stringify({
           title: `Turn time — ${gameName || `Game ${gameId}`}`,
           subtitle: `${span} · slowest average first`,
-          referenceMs,
+          referenceMs: refMs,
+          referenceLabel: refLabel,
           players: ranked.map((p) => ({
             name: p.username,
             co: p.coName,
@@ -2385,7 +2430,7 @@ async function handleDmCommandLogged(env: any, to: string, text: string): Promis
       await reply('Which game? /turntime <awbw link or game id>');
       return;
     }
-    const report = await buildTurnTimeReport(gameId).catch((err) => {
+    const report = await buildTurnTimeReport(gameId, null).catch((err) => {
       console.warn('[turntime] failed', err);
       return undefined;
     });

@@ -46,7 +46,7 @@ function median(v: number[]) {
 
 /** Axis step in whole hours that gives at most ~7 ticks. */
 function tickStep(maxMs: number) {
-  const steps = [1, 2, 3, 6, 12, 24, 48, 72, 168].map((h) => h * HOUR);
+  const steps = [1 / 60, 2 / 60, 5 / 60, 10 / 60, 15 / 60, 0.5, 1, 2, 3, 6, 12, 24, 48, 72, 168].map((h) => h * HOUR);
   return steps.find((s) => maxMs / s <= 7) ?? 336 * HOUR;
 }
 
@@ -64,6 +64,8 @@ export function buildTurnTimePng(opts: {
   subtitle?: string;
   /** Marked on the axis — the group's reminder threshold, so "slow" has a reference. */
   referenceMs?: number | null;
+  /** What the dashed line is: "reminder" (default), "limit" or "clock". */
+  referenceLabel?: string;
 }): Buffer {
   ensureFont();
   const SCALE = 2;
@@ -105,7 +107,8 @@ export function buildTurnTimePng(opts: {
 
   const all = rows.flatMap((r) => [...r.turnsMs, ...(r.currentMs ? [r.currentMs] : [])]);
   const ref = opts.referenceMs && opts.referenceMs > 0 ? opts.referenceMs : undefined;
-  const maxMs = Math.max(HOUR, ...all, ref ?? 0) * 1.04;
+  // Scaled to the game's limit when there is one (a live game's is minutes), else at least an hour.
+  const maxMs = Math.max(ref ? 0 : HOUR, ...all, ref ?? 0, 60000) * 1.04;
   const x = (ms: number) => x0 + (Math.min(ms, maxMs) / maxMs) * (x1 - x0);
   const plotTop = M.top - 6;
   const plotBottom = M.top + rows.length * ROW_H;
@@ -136,7 +139,7 @@ export function buildTurnTimePng(opts: {
     ctx.setLineDash([]);
     ctx.fillStyle = INK_MUTED;
     ctx.textAlign = 'left';
-    ctx.fillText(`reminder ${fmtSpan(ref)}`, x(ref) + 4, plotTop + 2);
+    ctx.fillText(`${opts.referenceLabel || 'reminder'} ${fmtSpan(ref)}`, x(ref) + 4, plotTop + 2);
   }
 
   rows.forEach((r, i) => {
