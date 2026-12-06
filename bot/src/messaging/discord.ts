@@ -95,6 +95,7 @@ const OPT_BOOLEAN = 5;
 const OPT_USER = 6;
 const CONTEXT_GUILD = 0;
 const CONTEXT_BOT_DM = 1;
+const CONTEXT_PRIVATE_CHANNEL = 2;
 const INSTALL_GUILD = 0;
 const INSTALL_USER = 1;
 
@@ -145,14 +146,14 @@ export const DISCORD_COMMANDS: readonly CmdSpec[] = [
 ];
 
 /** The JSON body for PUT /applications/{app}/commands. dmOnly (DISCORD_DM_ONLY): only the
- *  commands that work in a DM, usable only in a DM with the bot, and installable to a person's
+ *  commands that work in a DM, usable in a DM with the bot or any other DM, and installable to a person's
  *  account (User Install), so nobody needs to share a server with the bot. */
 export function discordCommandBodies(dmOnly = false): unknown[] {
   return DISCORD_COMMANDS.filter((c) => !dmOnly || c.dm).map((c) => ({
     name: c.name,
     description: c.description,
     type: 1,
-    contexts: dmOnly ? [CONTEXT_BOT_DM] : c.dm ? [CONTEXT_GUILD, CONTEXT_BOT_DM] : [CONTEXT_GUILD],
+    contexts: dmOnly ? [CONTEXT_BOT_DM, CONTEXT_PRIVATE_CHANNEL] : c.dm ? [CONTEXT_GUILD, CONTEXT_BOT_DM] : [CONTEXT_GUILD],
     integration_types: dmOnly ? [INSTALL_GUILD, INSTALL_USER] : [INSTALL_GUILD],
     options: (c.options || []).map((o) => ({
       name: o.name,
