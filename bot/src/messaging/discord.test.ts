@@ -72,6 +72,17 @@ test('every command registers with valid names, and DM-capable ones say so', () 
   assert.equal(bodies.find((b) => b.name === 'setplayer').options[0].type, 6);
 });
 
+test('DM-only registers just the DM commands, for DMs, installable to an account', () => {
+  const bodies = discordCommandBodies(true) as any[];
+  const names = bodies.map((b) => b.name);
+  for (const c of ['rules', 'odds', 'recap', 'stats', 'help', 'ping']) assert.ok(names.includes(c), c);
+  for (const c of ['game', 'iam', 'setplayer', 'stop']) assert.ok(!names.includes(c), c);
+  for (const b of bodies) {
+    assert.deepEqual(b.contexts, [1], b.name);
+    assert.deepEqual(b.integration_types, [0, 1], b.name);
+  }
+});
+
 test('a slash command reads as the text command, with user options as mentions', () => {
   const { i } = fakeInteraction({
     commandName: 'setplayer',

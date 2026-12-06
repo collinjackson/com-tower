@@ -26,6 +26,7 @@
 //   DISCORD_APP_ID             the application id
 //   DISCORD_GUILD_ID           optional; register the slash commands in this one server (instant)
 //   DISCORD_REGISTER_COMMANDS  "0" to skip registering them at start
+//   DISCORD_DM_ONLY            "1": only the DM commands, in DMs only, installable to an account
 //   DISCORD_MAX_UPLOAD_BYTES   optional; default 10 MiB
 //
 // slack settings (see SELF_HOST.md "Slack"):
@@ -106,6 +107,7 @@ export function createBackendFromEnv(env: NodeJS.ProcessEnv = process.env): Mess
         gateway: () => discordGateway(token, platform),
         guildId: env.DISCORD_GUILD_ID?.trim() || undefined,
         registerCommands: env.DISCORD_REGISTER_COMMANDS !== '0',
+        dmOnly: env.DISCORD_DM_ONLY === '1',
         maxUploadBytes: Number.isFinite(max) && max > 0 ? max : undefined,
       });
     }

@@ -95,6 +95,8 @@ const OPT_BOOLEAN = 5;
 const OPT_USER = 6;
 const CONTEXT_GUILD = 0;
 const CONTEXT_BOT_DM = 1;
+const INSTALL_GUILD = 0;
+const INSTALL_USER = 1;
 
 type OptSpec = {
   name: string;
@@ -142,14 +144,16 @@ export const DISCORD_COMMANDS: readonly CmdSpec[] = [
   { name: 'help', description: 'All commands', dm: true },
 ];
 
-/** The JSON body for PUT /applications/{app}/commands. */
-export function discordCommandBodies(): unknown[] {
-  return DISCORD_COMMANDS.map((c) => ({
+/** The JSON body for PUT /applications/{app}/commands. dmOnly (DISCORD_DM_ONLY): only the
+ *  commands that work in a DM, usable only in a DM with the bot, and installable to a person's
+ *  account (User Install), so nobody needs to share a server with the bot. */
+export function discordCommandBodies(dmOnly = false): unknown[] {
+  return DISCORD_COMMANDS.filter((c) => !dmOnly || c.dm).map((c) => ({
     name: c.name,
     description: c.description,
     type: 1,
-    contexts: c.dm ? [CONTEXT_GUILD, CONTEXT_BOT_DM] : [CONTEXT_GUILD],
-    integration_types: [0],
+    contexts: dmOnly ? [CONTEXT_BOT_DM] : c.dm ? [CONTEXT_GUILD, CONTEXT_BOT_DM] : [CONTEXT_GUILD],
+    integration_types: dmOnly ? [INSTALL_GUILD, INSTALL_USER] : [INSTALL_GUILD],
     options: (c.options || []).map((o) => ({
       name: o.name,
       description: o.description,
@@ -232,6 +236,8 @@ export type DiscordConfig = {
   /** Register the slash commands in this server only (DISCORD_GUILD_ID): instant, for testing.
    *  Unset: globally. */
   guildId?: string;
+  /** Register only the DM commands, for DMs only, with User Install (DISCORD_DM_ONLY=1). */
+  dmOnly?: boolean;
   /** false: don't register commands at start (DISCORD_REGISTER_COMMANDS=0). */
   registerCommands?: boolean;
   maxUploadBytes?: number;
@@ -248,6 +254,7 @@ export class DiscordBackend implements MessagingBackend {
   private readonly makeGateway?: () => DiscordGateway;
   private readonly guildId?: string;
   private readonly registerCommands: boolean;
+  private readonly dmOnly: boolean;
   private readonly maxUploadBytes: number;
   private readonly handling = new AsyncLocalStorage<Handling>();
   private gateway?: DiscordGateway;
@@ -262,6 +269,7 @@ export class DiscordBackend implements MessagingBackend {
     this.makeGateway = cfg.gateway;
     this.guildId = cfg.guildId;
     this.registerCommands = cfg.registerCommands ?? true;
+    this.dmOnly = cfg.dmOnly ?? false;
     this.maxUploadBytes = cfg.maxUploadBytes ?? DISCORD_DEFAULT_MAX_UPLOAD_BYTES;
   }
 
@@ -274,9 +282,10 @@ export class DiscordBackend implements MessagingBackend {
         ? (`/applications/${this.botId}/guilds/${this.guildId}/commands` as const)
         : (`/applications/${this.botId}/commands` as const);
       try {
-        await this.rest.put(route, { body: discordCommandBodies() });
+        const body = discordCommandBodies(this.dmOnly);
+        await this.rest.put(route, { body });
         this.registered = true;
-        console.log(`[${this.platform}] registered ${DISCORD_COMMANDS.length} slash commands${this.guildId ? ' in one server' : ''}`);
+        console.log(`[${this.platform}] registered ${body.length} slash commands${this.dmOnly ? ' for DMs' : ''}${this.guildId ? ' in one server' : ''}`);
       } catch (err) {
         // Commands registered earlier still work; say so and carry on.
         this.lastError = `register commands: ${errText(err)}`;
