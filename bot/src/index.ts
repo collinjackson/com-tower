@@ -2276,7 +2276,10 @@ const commandLogCtx = new AsyncLocalStorage<{ ref: FirebaseFirestore.DocumentRef
 
 function logCommand(where: { group?: string; dm?: string }, who: string | undefined, text: string): FirebaseFirestore.DocumentReference | undefined {
   try {
-    const ref = getFirestore().collection('commandLog').doc();
+    // Time-first ids, so the Firebase console (which lists by id) shows them in order.
+    const ref = getFirestore()
+      .collection('commandLog')
+      .doc(`${new Date().toISOString().replace(/[:.]/g, '-')}_${PLATFORM}_${Math.random().toString(36).slice(2, 8)}`);
     void ref
       .set({
         platform: PLATFORM,
