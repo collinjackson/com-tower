@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { initializeApp, cert, getApps } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import WebSocket from 'ws';
@@ -1399,6 +1400,7 @@ async function sendGroupRaw(
   // a DM needs no @mention.
   const dmTo = dmWatchTarget(groupId);
   if (dmTo !== undefined) return sendDirect(dmTo, message, attachment);
+  noteReply(message, attachment);
   return requireMessaging().sendToGroup(groupId, { message, mentions, attachment });
 }
 
@@ -1421,6 +1423,7 @@ async function sendDirect(
   message: string,
   attachment?: { dataB64: string; contentType: string; filename: string }
 ): Promise<number | undefined> {
+  noteReply(message, attachment);
   return requireMessaging().sendToPerson(recipient, { message, attachment });
 }
 
@@ -1633,10 +1636,15 @@ function isGgMod(gg: GroupGame | undefined, aci?: string): boolean {
 }
 
 async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
+  const ref = logCommand({ group: ctx.groupId }, ctx.senderName, [ctx.cmd, ...ctx.args].join(' '));
+  if (!ref) return handleSignalCommandLogged(ctx);
+  return commandLogCtx.run({ ref }, () => handleSignalCommandLogged(ctx));
+}
+
+async function handleSignalCommandLogged(ctx: CmdCtx): Promise<void> {
   const { groupId, cmd, args, senderAci, senderNumber, senderName, mentions } = ctx;
   const reply = (t: string) => sendGroupReply(groupId, t);
   void track('command', { group: groupId }, { command: commandName(cmd) });
-  logCommand({ group: groupId }, senderName, [cmd, ...args].join(' '));
 
   if (cmd === '/ping') {
     await reply('🟢 pong — Com Tower can hear this group. Receiving is working.');
@@ -2262,12 +2270,15 @@ async function handleDmWatchCommand(env: any, to: string, cmd: string, args: str
 /** Commands sent straight to the bot rather than in a group. A DM has no bound game: anything
  *  game-specific names its game inline, and /watch sets up the person's own turn pings. */
 /** Every command people send, for the operator to read in the Firebase console (commandLog):
- *  platform, group or DM, who, and the text as sent. Best effort; never blocks the command. */
-function logCommand(where: { group?: string; dm?: string }, who: string | undefined, text: string): void {
+ *  platform, group or DM, who, the text as sent, and (noteReply) each reply the bot sends while
+ *  handling it, late ones included. Best effort; never blocks the command. */
+const commandLogCtx = new AsyncLocalStorage<{ ref: FirebaseFirestore.DocumentReference }>();
+
+function logCommand(where: { group?: string; dm?: string }, who: string | undefined, text: string): FirebaseFirestore.DocumentReference | undefined {
   try {
-    void getFirestore()
-      .collection('commandLog')
-      .add({
+    const ref = getFirestore().collection('commandLog').doc();
+    void ref
+      .set({
         platform: PLATFORM,
         chat: where.group ? 'group' : 'dm',
         chatId: where.group || where.dm || null,
@@ -2276,9 +2287,20 @@ function logCommand(where: { group?: string; dm?: string }, who: string | undefi
         at: FieldValue.serverTimestamp(),
       })
       .catch((err) => console.warn('[commandLog] write failed', err?.message || err));
+    return ref;
   } catch (err) {
     console.warn('[commandLog] write failed', err);
+    return undefined;
   }
+}
+
+/** Adds a reply to the command being handled, if any. */
+function noteReply(message: string, attachment?: { filename: string }): void {
+  const ref = commandLogCtx.getStore()?.ref;
+  if (!ref) return;
+  void ref
+    .update({ replies: FieldValue.arrayUnion({ text: message.slice(0, 4000), file: attachment?.filename || null, at: new Date() }) })
+    .catch((err) => console.warn('[commandLog] reply write failed', err?.message || err));
 }
 
 /** In a DM, a game command with no game falls back to the person's one watched game. Returns the
@@ -2298,13 +2320,18 @@ async function dmGameArgs(to: string, cmd: string, args: string[]): Promise<{ ar
 async function handleDmCommand(env: any, text: string): Promise<void> {
   const to: string | undefined = env?.sourceNumber || env?.sourceUuid;
   if (!to) return;
+  const ref = logCommand({ dm: to }, env.sourceName, text);
+  if (!ref) return handleDmCommandLogged(env, to, text);
+  return commandLogCtx.run({ ref }, () => handleDmCommandLogged(env, to, text));
+}
+
+async function handleDmCommandLogged(env: any, to: string, text: string): Promise<void> {
   const parts = text.trim().split(/\s+/);
   const cmd = parts[0].toLowerCase();
   let args = parts.slice(1);
   const reply = (msg: string) => sendDirect(to, msg).catch(() => undefined);
   console.log(`[dm] command "${cmd}" from ${env.sourceName || to}`);
   void track('dm command', { dm: to }, { command: commandName(cmd) });
-  logCommand({ dm: to }, env.sourceName, text);
   if (await handleDmWatchCommand(env, to, cmd, args, reply)) return;
   if (['/stats', '/recap', '/odds', '/turntime', '/clock', '/thinktime'].includes(cmd)) {
     const g = await dmGameArgs(to, cmd === '/clock' || cmd === '/thinktime' ? '/turntime' : cmd, args);
