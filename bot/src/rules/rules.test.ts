@@ -23,6 +23,8 @@ test('odds: URL from the note URL, and the reply line', () => {
   assert.equal(oddsConfig({}), null);
   assert.equal(formatOdds({ day: 9, sides: [{ players: ['A'], chance: 0.62 }, { players: ['B', 'C'], chance: 0.38 }], rough: true, note: 'pooled' }),
     "Com Tower's odds, day 9: A 62% · B & C 38%");
+  assert.equal(formatOdds({ day: 7, sides: [{ players: ['A'], chance: 0.5 }, { players: ['B'], chance: 0.5 }] }, 'game 12'),
+    "Com Tower's odds for game 12, day 7: A 50% · B 50%");
   assert.equal(formatOdds({ day: 4, sides: [{ players: ['A', 'B'], chance: 0.16 }, { players: ['Bot', 'Bot', 'Bot'], chance: 0.84 }] }),
     "Com Tower's odds, day 4: A & B 16% · Bot ×3 84%");
 });

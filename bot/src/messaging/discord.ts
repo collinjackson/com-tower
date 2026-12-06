@@ -118,7 +118,12 @@ const dmGame: OptSpec = { name: 'game', description: 'In a DM: the AWBW game lin
 /** Com Tower's commands as Discord slash commands. Aliases (/who, /clock…) aren't registered. */
 export const DISCORD_COMMANDS: readonly CmdSpec[] = [
   { name: 'game', description: 'Watch an AWBW game in this channel (mod)', options: [{ name: 'link', description: 'AWBW game link or id', kind: 'text', required: true }] },
-  { name: 'iam', description: 'Get pinged on your turn', options: [{ name: 'awbw_name', description: 'Your AWBW username', kind: 'text', required: true }] },
+  { name: 'watch', description: 'In a DM: ping you on your turns in an AWBW game (in a channel: same as /game)', dm: true, options: [
+    { name: 'game', description: 'AWBW game link or id', kind: 'text', required: true },
+    { name: 'as', description: 'Your AWBW username in that game (or set it with /iam)', kind: 'text' },
+  ] },
+  { name: 'unwatch', description: 'Stop watching (in a DM: name the game)', dm: true, options: [{ name: 'game', description: 'In a DM: the AWBW game link or id', kind: 'text', dmOnly: true }] },
+  { name: 'iam', description: 'Get pinged on your turn', dm: true, options: [{ name: 'awbw_name', description: 'Your AWBW username', kind: 'text', required: true }] },
   { name: 'language', description: "List everyone's caption language, or set yours (after /iam)", options: [{ name: 'language', description: 'e.g. Spanish, Pirate, off', kind: 'text' }] },
   { name: 'setplayer', description: 'Map a member to an AWBW player (mod)', options: [member('The member'), { name: 'awbw_name', description: 'Their AWBW username', kind: 'text', required: true }] },
   { name: 'unsetplayer', description: "Remove a member's player mapping (mod)", options: [member('The member')] },
@@ -134,7 +139,7 @@ export const DISCORD_COMMANDS: readonly CmdSpec[] = [
     { name: 'log', description: 'Log scale', kind: 'flag', word: 'log' },
   ] },
   { name: 'turntime', description: 'How long each player takes per turn', dm: true, options: [dmGame] },
-  { name: 'status', description: 'What Com Tower is watching here' },
+  { name: 'status', description: 'What Com Tower is watching here', dm: true },
   { name: 'sync', description: 'Check AWBW now and post a missed turn' },
   { name: 'reel', description: "Record the last turn's video again and post it" },
   { name: 'recap', description: 'The game so far in its biggest moments, as one video', dm: true, options: [{ name: 'game', description: 'Any AWBW game (link or id): the watched one if left out', kind: 'text' }, { name: 'fresh', description: 'Cut it again from scratch', kind: 'flag', word: 'fresh' }] },

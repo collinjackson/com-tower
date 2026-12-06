@@ -67,11 +67,12 @@ export function sideNames(players: string[]): string {
   return [...counts].map(([p, n]) => (n > 1 ? `${p} ×${n}` : p)).join(' & ');
 }
 
-/** "Com Tower's odds, day 9: Red Fire 62% · Blue Moon 38%". No caveats: the service's
- *  rough flag and note are left out (2026-12-05: "everything is rough"). */
-export function formatOdds(o: Odds): string {
+/** "Com Tower's odds for Spring Cup, day 9: Red Fire 62% · Blue Moon 38%" (the game named, so a
+ *  forwarded reply reads on its own). No caveats: the service's rough flag and note are left out
+ *  (2026-12-05: "everything is rough"). */
+export function formatOdds(o: Odds, game?: string): string {
   const sides = o.sides.map((s) => `${sideNames(s.players)} ${Math.round(s.chance * 100)}%`).join(' · ');
-  return `Com Tower's odds${o.day ? `, day ${o.day}` : ''}: ${sides}`;
+  return `Com Tower's odds${game ? ` for ${game}` : ''}${o.day ? `, day ${o.day}` : ''}: ${sides}`;
 }
 
 export const ODDS_UNAVAILABLE = "Odds aren't available right now.";

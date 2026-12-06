@@ -42,7 +42,9 @@ import type {
  *  listed; typed, they still reach the bot as words starting with "/". */
 export const PEACHY_COMMANDS: ReadonlyArray<readonly [string, CommandOptions]> = [
   ['game', { description: 'Watch an AWBW game in this group (mod)', blanks: '<AWBW game link>' }],
-  ['iam', { description: 'Get pinged on your turn', blanks: '<your AWBW username>' }],
+  ['watch', { description: 'In a DM: ping you on your turns in an AWBW game (in a group: same as /game)', blanks: '<AWBW game link> [as <your AWBW username>]', worksInDm: true }],
+  ['unwatch', { description: 'Stop watching (in a DM: name the game)', blanks: '[game]', worksInDm: true }],
+  ['iam', { description: 'Get pinged on your turn', blanks: '<your AWBW username>', worksInDm: true }],
   ['language', { description: 'Captions on your turn videos in another language', blanks: '<language | off>' }],
   ['setplayer', { description: "Map a member to an AWBW player (mod)", blanks: '@member <AWBW username>' }],
   ['unsetplayer', { description: "Remove a member's player mapping (mod)", blanks: '@member' }],
@@ -54,7 +56,7 @@ export const PEACHY_COMMANDS: ReadonlyArray<readonly [string, CommandOptions]> =
   ['remind', { description: 'Nudge the player who sits on their turn (mod)', blanks: '<12h | 2d | off | default>' }],
   ['stats', { description: 'Chart the game so far', blanks: '[game] [metric] [log]', worksInDm: true }],
   ['turntime', { description: 'How long each player takes per turn', blanks: '[game]', worksInDm: true }],
-  ['status', { description: "What Com Tower is watching here" }],
+  ['status', { description: "What Com Tower is watching here", worksInDm: true }],
   ['sync', { description: 'Check AWBW now and post a missed turn' }],
   ['reel', { description: "Record the last turn's video again and post it" }],
   ['recap', { description: 'The game so far in its biggest moments, as one video', blanks: '[game] [fresh]', worksInDm: true }],

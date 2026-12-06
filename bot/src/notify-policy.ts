@@ -17,6 +17,8 @@ export type TurnRef = { day?: number | null; awbwUsername?: string | null };
 type ChatSettings = {
   notify?: NotifyMode;
   players?: Record<string, unknown>;
+  /** A person's own watch from a DM (/watch): only their turns, so none until they're named. */
+  dm?: boolean;
 };
 
 /** The chat's player key for an AWBW name (names match without case), or undefined. */
@@ -34,7 +36,7 @@ export function notifyMode(gg: ChatSettings): NotifyMode {
 export function shouldPing(gg: ChatSettings, player: string | undefined): boolean {
   if (notifyMode(gg) === 'all') return true;
   if (!player) return true; // an unresolved player: never silently drop a turn change
-  if (!Object.keys(gg.players || {}).length) return true; // nobody named yet: every turn
+  if (!Object.keys(gg.players || {}).length) return !gg.dm; // nobody named yet: every turn (a DM: none)
   return !!namedKey(gg.players, player);
 }
 

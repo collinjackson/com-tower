@@ -10,7 +10,7 @@ import {
   type MessagingBackend,
 } from './messaging/index.js';
 import { FieldValue } from 'firebase-admin/firestore';
-import { createOwnership, type Ownership, type LeaseStore } from './ownership.js';
+import { createOwnership, shardKeyFor, type Ownership, type LeaseStore } from './ownership.js';
 import { parseTurnStats, recordTurnStats, type TurnStats } from './stats.js';
 import { fetchStrategyNote } from './strategy-note.js';
 import { failWhale, fetchRecap, fetchReel, NO_REEL, probeRecap, RECAP_BUSY, reelConfig, rememberCaptions } from './reel.js';
@@ -235,6 +235,12 @@ function buildAwbwSocketUrl(gameId: string) {
 // Public, user-facing game URL — always the real AWBW host (goes into notification text).
 function gameLink(gameId: string) {
   return `https://awbw.amarriner.com/game.php?games_id=${gameId}`;
+}
+
+/** How a reply names its game so it reads on its own when forwarded: its AWBW name, else "game <id>". */
+async function gameLabel(gameId: string): Promise<string> {
+  const name = await loadGameName(gameId).catch(() => undefined);
+  return name || `game ${gameId}`;
 }
 
 // Base host the bot SCRAPES for game state. Defaults to the real AWBW host, but is overridable
@@ -684,7 +690,7 @@ async function buildStatsChart(
     }
     const buf = Buffer.from(await res.arrayBuffer());
     return {
-      caption: `📈 ${METRIC_LABELS[metric] || metric}${logScale ? ' (log scale)' : ''} — ${gameLink(gameId)}`,
+      caption: `📈 ${METRIC_LABELS[metric] || metric}${logScale ? ' (log scale)' : ''}, ${await gameLabel(gameId)} — ${gameLink(gameId)}`,
       attachment: {
         dataB64: buf.toString('base64'),
         contentType: 'image/png',
@@ -806,7 +812,8 @@ async function buildTurnTimeReport(
     report.firstDay && report.currentDay
       ? `Day ${report.firstDay}–${report.currentDay}, ${report.timedTurns} turns timed`
       : `${report.timedTurns} turns timed`;
-  const caption = `⏱️ Turn time, slowest first (${span})\n\n${lines.join('\n')}\n\n${gameLink(gameId)}`;
+  const label = await gameLabel(gameId);
+  const caption = `⏱️ Turn time in ${label}, slowest first (${span})\n\n${lines.join('\n')}\n\n${gameLink(gameId)}`;
 
   let attachment: { dataB64: string; contentType: string; filename: string } | undefined;
   if (renderUrl) {
@@ -849,7 +856,7 @@ async function buildTurnTimeReport(
   }
   // With the chart, the caption is just its heading and the link: the chart says the rest. The
   // full text is for when it can't be drawn.
-  if (attachment) return { caption: `⏱️ Turn time (${span})\n${gameLink(gameId)}`, attachment };
+  if (attachment) return { caption: `⏱️ Turn time in ${label} (${span})\n${gameLink(gameId)}`, attachment };
   return { caption, attachment };
 }
 
@@ -1388,7 +1395,23 @@ async function sendGroupRaw(
   mentions?: Array<{ author: string; start: number; length: number }>,
   attachment?: { dataB64: string; contentType: string; filename: string }
 ): Promise<number | undefined> {
+  // A DM watch (/watch in a DM) is a group game whose chat is one person: its posts are DMs, and
+  // a DM needs no @mention.
+  const dmTo = dmWatchTarget(groupId);
+  if (dmTo !== undefined) return sendDirect(dmTo, message, attachment);
   return requireMessaging().sendToGroup(groupId, { message, mentions, attachment });
+}
+
+/** The group id of one person's watch of one game, set up in a DM: it names the platform, the
+ *  person (hex, so the id has no "/" or "_": see groupDocId) and the game. */
+function dmWatchId(to: string, gameId: string): string {
+  return `dm.${PLATFORM}.${Buffer.from(to, 'utf8').toString('hex')}.${gameId}`;
+}
+
+/** Who a DM watch's posts go to, or undefined for a group. */
+function dmWatchTarget(groupId: string): string | undefined {
+  const m = /^dm\.[a-z0-9-]+\.([0-9a-f]+)\.\d+$/.exec(groupId);
+  return m ? Buffer.from(m[1], 'hex').toString('utf8') : undefined;
 }
 
 /** Reply straight to one person. A DM recipient is their number (or, when Signal withholds
@@ -1488,7 +1511,9 @@ const HELP_TEXT =
   '/rules <question>    — an AWBW rules question, answered from the rules docs and a rules engine;\n' +
   '                       /rules wrong <what\'s wrong> flags the last answer\n' +
   '/stop                — stop watching (mod)\n' +
-  '/ping                — connectivity check';
+  '/ping                — connectivity check\n' +
+  '\n' +
+  'Just your own turns? DM Com Tower: /watch <game link> as <your AWBW name>.';
 
 type PlayerMapping = {
   aci: string;
@@ -1507,6 +1532,10 @@ type GroupGame = {
   gameId?: string;
   gameName?: string;
   status: 'pending' | 'active' | 'stopped' | 'ended';
+  /** A person's own watch, set up in a DM with /watch: its pings go to `dmTo` (the id a DM reply
+   *  goes to), and only for the player they named. Its groupId comes from dmWatchId. */
+  dm?: boolean;
+  dmTo?: string;
   createdBy?: { aci?: string; number?: string };
   mods?: string[];
   players?: Record<string, PlayerMapping>;
@@ -1627,7 +1656,7 @@ async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
     );
   }
 
-  if (cmd === '/game') {
+  if (cmd === '/game' || cmd === '/watch') {
     const gameId = extractGameIdFromArg(args[0]);
     if (!gameId) {
       await reply('Usage: /game <AWBW game link or id>');
@@ -2056,7 +2085,13 @@ async function handleSignalCommand(ctx: CmdCtx): Promise<void> {
 
 const DM_HELP =
   '📋 Com Tower — direct commands\n' +
-  'A DM has no bound game, so name one:\n' +
+  'Turn pings here, for your own turns:\n' +
+  '/watch <awbw link or game id> [as <your awbw name>] — DM you on your turns in that game, with the turn video\n' +
+  '/iam <your awbw name> — which player you are, in every game you watch\n' +
+  '/unwatch <awbw link or game id> — stop\n' +
+  '/status — the games you watch here\n' +
+  '\n' +
+  'Any game, named inline:\n' +
   '/stats <awbw link or game id> [metric] [log]\n' +
   '     — chart the game (armyValue, unitValue, funds, income, properties, unitCount)\n' +
   '/turntime <awbw link or game id> — how long each player takes per turn\n' +
@@ -2066,10 +2101,165 @@ const DM_HELP =
   '     (/rules wrong <what\'s wrong> flags the last answer)\n' +
   '/ping — connectivity check\n' +
   '\n' +
-  'Everything else lives in a group chat: add Com Tower there and run /game <link>.';
+  'For a whole group\'s pings, add Com Tower to a group chat and run /game <link> there.';
 
-/** Commands sent straight to the bot rather than in a group. Stateless by design — there is
- *  no binding in a DM, so anything game-specific names its game inline. */
+/** A DM's settings that outlive one game: the AWBW name /iam gave. */
+function dmPersonRef(to: string) {
+  return getFirestore().collection('dmPeople').doc(`${PLATFORM}.${Buffer.from(to, 'utf8').toString('hex')}`);
+}
+
+/** The games one person watches from their DM (/watch), on this platform. */
+async function dmWatches(to: string): Promise<GroupGame[]> {
+  const snap = await getFirestore().collection('groupGames').where('dmTo', '==', to).get();
+  return snap.docs
+    .map((d) => ({ ...(d.data() as GroupGame), groupId: groupIdFromDocId(d.id) }))
+    .filter((g) => g.dm && isOurPlatform(g) && g.status === 'active' && g.gameId);
+}
+
+/** The roster's spelling of an AWBW name (names match without case), or undefined. */
+function rosterName(roster: string[], name: string | undefined): string | undefined {
+  const want = name?.trim().toLowerCase();
+  return want ? roster.find((p) => p.toLowerCase() === want) : undefined;
+}
+
+/** Name a DM watch's player: only their turns ping. */
+async function setDmPlayer(groupId: string, to: string, name: string, displayName?: string): Promise<void> {
+  const mapping: PlayerMapping = { aci: '', displayName, claimedBy: 'self', claimedAt: FieldValue.serverTimestamp() };
+  await ggRef(groupId).update({ players: { [name]: mapping }, updatedAt: FieldValue.serverTimestamp() });
+}
+
+/** /watch, /iam, /unwatch and /status in a DM: a person's own turn pings. Each watch is a group
+ *  game (groupGames, id from dmWatchId) whose posts go to this DM, so the group machinery (one
+ *  socket per watch, ownership by game, reels, reminders) runs it; true when the command was one. */
+async function handleDmWatchCommand(env: any, to: string, cmd: string, args: string[], reply: (t: string) => Promise<unknown>): Promise<boolean> {
+  const who = env?.sourceName || undefined;
+  if (cmd === '/watch' || cmd === '/game') {
+    const gameId = extractGameIdFromArg(args[0]);
+    if (!gameId) {
+      await reply('Usage: /watch <AWBW game link or id> [as <your AWBW name>]');
+      return true;
+    }
+    const rest = args.slice(1);
+    if (rest[0]?.toLowerCase() === 'as') rest.shift();
+    const [info, gameName, person] = await Promise.all([
+      loadPlayers(gameId).catch(() => ({ players: [] as string[], countries: [] as string[] })),
+      loadGameName(gameId),
+      dmPersonRef(to).get().catch(() => undefined),
+    ]);
+    const roster = info.players || [];
+    if (!roster.length) {
+      await reply(`Couldn't read game ${gameId} from AWBW. Check the link and try again.`);
+      return true;
+    }
+    const asked = rest.join(' ').trim() || undefined;
+    const known = person?.exists ? (person.data()?.awbwName as string | undefined) : undefined;
+    const name = rosterName(roster, asked ?? known);
+    const groupId = dmWatchId(to, gameId);
+    const prev = await ggRef(groupId).get();
+    const prevGg = prev.exists ? (prev.data() as GroupGame) : undefined;
+    await ggRef(groupId).set(
+      {
+        groupId,
+        platform: PLATFORM,
+        dm: true,
+        dmTo: to,
+        gameId,
+        shardKey: shardKeyFor(gameId),
+        gameName: gameName || null,
+        status: 'active',
+        createdBy: prevGg?.createdBy || { aci: to, number: env?.sourceNumber || null },
+        mods: [],
+        notify: 'named',
+        funEnabled: prevGg?.funEnabled ?? true,
+        turnStartedAt: Date.now(),
+        lastReminderAt: null,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    if (name) {
+      await setDmPlayer(groupId, to, name, who);
+      if (asked) await dmPersonRef(to).set({ awbwName: name, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+    const current = name ?? Object.keys(prevGg?.players || {})[0];
+    logBindingEvent(groupId, prevGg?.status === 'active' ? 'rebound' : 'bound', { gameId, actor: { aci: to, name: who || null } });
+    let msg = `📡 Watching game ${gameId}${gameName ? ` (${gameName})` : ''}.\n${gameLink(gameId)}\n`;
+    if (current) {
+      msg += `I'll DM you on ${current}'s turns, with the video of the turns since your last one.`;
+    } else {
+      if (asked) msg += `${asked} isn't a player in this game.\n`;
+      msg += `Which player are you? /iam <your AWBW name>. Players: ${roster.join(', ')}\nNo pings until then.`;
+    }
+    await reply(msg);
+    console.log(`[dm] /watch ${gameId} (${current ? 'named' : 'unnamed'})`);
+    const gg = (await ggRef(groupId).get()).data() as GroupGame;
+    applyGroupGameWatch(groupId, { ...gg, groupId }, 'modified');
+    // Pings now if it's already their turn; otherwise it records whose turn it is.
+    void syncGroupGameIfTurnChanged(groupId, gameId, '/watch').catch((e) => console.error('[dm] /watch sync failed', e));
+    return true;
+  }
+  if (cmd === '/iam') {
+    const wanted = args.join(' ').trim();
+    if (!wanted) {
+      await reply('Usage: /iam <your AWBW name>');
+      return true;
+    }
+    const watches = await dmWatches(to);
+    const named: string[] = [];
+    const notIn: string[] = [];
+    let spelled = wanted;
+    for (const w of watches) {
+      const info = await loadPlayers(w.gameId!).catch(() => ({ players: [] as string[], countries: [] as string[] }));
+      const name = rosterName(info.players || [], wanted);
+      if (name) {
+        spelled = name;
+        await setDmPlayer(w.groupId, to, name, who);
+        named.push(w.gameId!);
+      } else notIn.push(w.gameId!);
+    }
+    await dmPersonRef(to).set({ awbwName: spelled, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    let msg = `✅ You're ${spelled}.`;
+    if (named.length) msg += ` I'll DM you on your turns in game${named.length === 1 ? '' : 's'} ${named.join(', ')}.`;
+    if (notIn.length) msg += ` ${spelled} isn't a player in game${notIn.length === 1 ? '' : 's'} ${notIn.join(', ')} (/watch <game> as <name> for another name there).`;
+    if (!watches.length) msg += ' Now /watch <AWBW game link> to get your turn pings here.';
+    await reply(msg);
+    return true;
+  }
+  if (cmd === '/unwatch' || cmd === '/stop') {
+    const watches = await dmWatches(to);
+    const gameId = extractGameIdFromArg(args[0]);
+    const w = gameId ? watches.find((x) => x.gameId === gameId) : watches.length === 1 ? watches[0] : undefined;
+    if (!w) {
+      await reply(watches.length
+        ? `Which game? /unwatch <game>. You watch: ${watches.map((x) => x.gameId).join(', ')}`
+        : gameId ? `You're not watching game ${gameId} here.` : "You're not watching any games here.");
+      return true;
+    }
+    await ggRef(w.groupId).update({ status: 'stopped', updatedAt: FieldValue.serverTimestamp() });
+    logBindingEvent(w.groupId, 'stopped', { gameId: w.gameId, actor: { aci: to, name: who || null } });
+    await reply(`Stopped watching game ${w.gameId}. /watch ${w.gameId} to start again.`);
+    return true;
+  }
+  if (cmd === '/status') {
+    const watches = await dmWatches(to);
+    if (!watches.length) {
+      await reply('You watch no games here. /watch <AWBW game link> [as <your AWBW name>] to get your turn pings.');
+      return true;
+    }
+    const lines = watches.map((w) => {
+      const me = Object.keys(w.players || {})[0];
+      const last = w.lastTurn?.awbwUsername;
+      return `• ${w.gameId}${w.gameName ? ` (${w.gameName})` : ''}: ${me ? `pinging you as ${me}` : 'no pings until /iam <your name>'}` +
+        `${last ? ` · up now: ${last}` : ''}\n  ${gameLink(w.gameId!)}`;
+    });
+    await reply(`📡 You watch ${watches.length} game${watches.length === 1 ? '' : 's'} here:\n${lines.join('\n')}`);
+    return true;
+  }
+  return false;
+}
+
+/** Commands sent straight to the bot rather than in a group. A DM has no bound game: anything
+ *  game-specific names its game inline, and /watch sets up the person's own turn pings. */
 async function handleDmCommand(env: any, text: string): Promise<void> {
   const to: string | undefined = env?.sourceNumber || env?.sourceUuid;
   if (!to) return;
@@ -2079,6 +2269,7 @@ async function handleDmCommand(env: any, text: string): Promise<void> {
   const reply = (msg: string) => sendDirect(to, msg).catch(() => undefined);
   console.log(`[dm] command "${cmd}" from ${env.sourceName || to}`);
   void track('dm command', { dm: to }, { command: commandName(cmd) });
+  if (await handleDmWatchCommand(env, to, cmd, args, reply)) return;
 
   if (cmd === '/ping') {
     await reply('🛰️ Com Tower online.');
@@ -2265,7 +2456,7 @@ async function postRecap(where: { group?: string; dm?: string }, send: RecapSend
         : "Couldn't cut the recap this time. Try /recap again later (turns already fetched are kept).").catch(() => {});
     return;
   }
-  await send(`🎞️ ${opts.over ? 'The game' : 'The game so far'}, in its biggest moments: ${gameLink(gameId)}`,
+  await send(`🎞️ ${title || `Game ${gameId}`}${opts.over ? '' : ' so far'}, in its biggest moments: ${gameLink(gameId)}`,
     { dataB64: r.dataB64, contentType: r.contentType, filename: r.filename }).catch((e) => console.error('[gg] recap send failed', e));
 }
 
@@ -2312,7 +2503,7 @@ async function handleRules(key: string, reply: (t: string) => Promise<unknown>, 
       createdAt: FieldValue.serverTimestamp(),
     });
     void track('rules flag', key.startsWith('dm:') ? { dm: key.slice(3) } : { group: key }, {});
-    await reply('Thanks, flagged.');
+    await reply(`Thanks, flagged.\nQ: ${oneLine(last.question)}${p.correction ? `\nWrong: ${oneLine(p.correction)}` : ''}`);
     return;
   }
   const ok = await takeRulesSlot(key).catch((e) => {
@@ -2332,7 +2523,13 @@ async function handleRules(key: string, reply: (t: string) => Promise<unknown>, 
   void track('rules', key.startsWith('dm:') ? { dm: key.slice(3) } : { group: key },
     { scenarios: a.scenarios.length, seconds: Math.round((Date.now() - t0) / 1000) });
   lastRulesAnswer.set(key, { question: p.question, answer: a.text, scenarios: a.scenarios, at: Date.now() });
-  await reply(a.text);
+  await reply(`Q: ${oneLine(p.question)}\n\n${a.text}`);
+}
+
+/** A question or note on one line, cut short, for the line that puts a reply in context. */
+function oneLine(t: string, max = 200): string {
+  const s = t.replace(/\s+/g, ' ').trim();
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
 /** /odds [game]: the strategy service's win chances for the watched game, or the game named, with a
@@ -2353,8 +2550,9 @@ async function handleOdds(reply: (t: string) => Promise<unknown>, args: string[]
     await reply(ODDS_UNAVAILABLE);
     return;
   }
-  const text = formatOdds(o);
-  const png = send ? await oddsChart(o, gameId, await loadGameName(gameId).catch(() => undefined), renderUrl) : null;
+  const gameName = await loadGameName(gameId).catch(() => undefined);
+  const text = formatOdds(o, gameName || `game ${gameId}`);
+  const png = send ? await oddsChart(o, gameId, gameName, renderUrl) : null;
   if (png && send) {
     await send(text, { dataB64: png.toString('base64'), contentType: 'image/png', filename: `odds-${gameId}.png` });
     return;

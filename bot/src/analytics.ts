@@ -30,7 +30,7 @@ export function anonId(kind: 'group' | 'dm', raw: string, salt: string): string 
 // Only these commands are reported by name; anything else is "other" (a typo can't leak text).
 const COMMANDS = new Set(['/ping', '/help', '/game', '/language', '/lang', '/iam', '/setplayer', '/unsetplayer', '/forget',
   '/players', '/who', '/addmod', '/removemod', '/fun', '/notify', '/stats', '/turntime', '/clock', '/thinktime', '/remind', '/status',
-  '/sync', '/catchup', '/reel', '/retry', '/recap', '/odds', '/rules', '/stop', '/unwatch']);
+  '/sync', '/catchup', '/reel', '/retry', '/recap', '/odds', '/rules', '/stop', '/unwatch', '/watch']);
 export const commandName = (cmd: string) => (COMMANDS.has(cmd) ? cmd : 'other');
 
 let failures = 0;

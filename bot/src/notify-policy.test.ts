@@ -16,6 +16,8 @@ test('named mode (the default) pings only players named in the chat', () => {
   assert.equal(notifyMode({}), 'named');
   assert.equal(shouldPing({ players }, 'alice'), true); // names match without case
   assert.equal(shouldPing({ players }, 'Bob'), true);
+  assert.equal(shouldPing({ dm: true, players: {} }, 'Bob'), false); // a DM watch: nobody named, no pings
+  assert.equal(shouldPing({ dm: true, players }, 'alice'), true);
   assert.equal(shouldPing({ players }, 'FlakBot'), false);
   assert.equal(namedKey(players, 'ALICE'), 'Alice');
 });
