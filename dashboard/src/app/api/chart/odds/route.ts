@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
-import { buildOddsPng } from '@/lib/chart';
+import { buildOddsPng } from '@/lib/odds-chart';
 
 // Com Tower's /odds chart: the bot sends the odds it got from its strategy service (each side's
-// chance at each recorded turn) and gets back the picture. Nothing is read or stored here.
+// chance at the start of each turn, with the mover's seat and army) and gets back the picture.
+// Nothing is read or stored here.
 type Body = {
   title?: string;
   subtitle?: string;
   sides?: Array<{ label?: string; army?: string; names?: Array<{ text?: string; army?: string }> }>;
-  points?: Array<{ day?: number; chances?: number[] }>;
+  points?: Array<{ day?: number; chances?: number[]; seat?: number; seats?: number; army?: string }>;
 };
 
 export async function POST(req: Request) {
@@ -28,7 +29,16 @@ export async function POST(req: Request) {
   const points = (b.points || [])
     .slice(-600)
     .filter((p) => Array.isArray(p?.chances) && Number.isFinite(Number(p?.day)))
-    .map((p) => ({ day: Number(p.day), chances: p.chances!.slice(0, sides.length).map(Number) }));
+    .map((p) => {
+      const seat = Number(p.seat), seats = Number(p.seats);
+      const placed = Number.isInteger(seat) && Number.isInteger(seats) && seats > 0 && seats <= 16 && seat >= 0 && seat < seats;
+      return {
+        day: Number(p.day),
+        chances: p.chances!.slice(0, sides.length).map(Number),
+        ...(placed ? { seat, seats } : {}),
+        ...(typeof p.army === 'string' && p.army ? { army: p.army.slice(0, 4) } : {}),
+      };
+    });
   if (sides.length < 2 || !points.length) {
     return NextResponse.json({ error: 'need two sides and at least one point' }, { status: 400 });
   }

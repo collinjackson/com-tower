@@ -14,6 +14,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { createOwnership, shardKeyFor, type Ownership, type LeaseStore } from './ownership.js';
 import { parseTurnStats, recordTurnStats, type TurnStats } from './stats.js';
 import { fetchStrategyNote } from './strategy-note.js';
+import { BoardSender } from './board.js';
 import { failWhale, fetchRecap, fetchReel, NO_REEL, probeRecap, RECAP_BUSY, reelConfig, rememberCaptions } from './reel.js';
 import { extractGameIdFromArg, parseRecapArgs, RECAP_NEW_GAMES_PER_DAY, takeRecapQuota, type RecapQuota } from './recap.js';
 import { commandName, setAnalyticsPlatform, track } from './analytics.js';
@@ -348,11 +349,15 @@ async function isGameEnded(gameId: string): Promise<boolean> {
   return (await fetchGameEndInfo(gameId)).ended;
 }
 
+/** Each turn's board to the strategy service, from the pages read here anyway (./board.ts). */
+const boards = new BoardSender();
+
 // Best-effort scrape of the current player from the game page to validate the socket payload
 async function scrapeCurrentPlayerName(gameId: string): Promise<string | undefined> {
   try {
     const res = await fetch(gamePageUrl(gameId), { cache: 'no-store' as any });
     const html = await res.text();
+    boards.offer(gameId, html);
     // Try multiple patterns we have seen on AWBW pages
     const patterns = [
       /currentplayer["']?\s*[:=]\s*["']([^"']+)["']/i, // JS variable
@@ -398,6 +403,7 @@ async function resolveCurrentTurn(gameId: string): Promise<
   try {
     const res = await fetch(gamePageUrl(gameId), { cache: 'no-store' as any });
     const html = await res.text();
+    boards.offer(gameId, html); // the strategy service keeps each turn's board (no extra AWBW request)
     const cur = html.match(/currentTurn\s*=\s*(\d+)/);
     if (!cur) return undefined;
     const curId = cur[1];
