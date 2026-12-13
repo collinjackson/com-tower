@@ -23,6 +23,11 @@ import { fetchOdds, formatOdds, oddsChart, oddsConfig, ODDS_UNAVAILABLE } from '
 import { languageList, languageOf, languagesOf, parseLanguage } from './language.js';
 import { SendRetries, sameTurn } from './retry.js';
 import { describeNotify, namedKey, notifyMode, parseNotifyArg, reelSince, reelWanted, shouldPing, type NotifyMode, type TurnRef } from './notify-policy.js';
+import { oddsInput, pick as pickUpdate, remember as rememberPick, type BoardFacts, type Pick as PickResult, type PickInput } from './interest.js';
+import { describePick, describePings, loadMemory, loadSamples, parsePingsArg, pingsMode, roundBefore, sampleAt, SMART_FORMATS,
+  statCardPng, storeMemory } from './smart-ping.js';
+import { parseBoardFacts } from './board-facts.js';
+import { fetchReelScore } from './reel.js';
 import {
   backfillFromReplay,
   computeTurnTimes,
@@ -78,6 +83,8 @@ type NextTurnMeta = {
   languages?: Record<string, string>;
   /** The chat's last ping (named-only mode skipped the seats since): the reel covers every turn from it on. */
   reelSince?: { day: number; player: string };
+  /** The last finished turn, when a reel score already found it: the reel service skips its search. */
+  reelUpto?: number;
 };
 type RenderPayload = {
   text: string;
@@ -395,6 +402,7 @@ async function resolveCurrentTurn(gameId: string): Promise<
       co?: { name?: string; imageUrl?: string; power?: 'SCOP' | 'COP' };
       units: AwbwUnit[];
       stats?: TurnStats;
+      board?: BoardFacts;
       day?: number;
       dayLimit?: number; // last day of the game; undefined when the game has no day limit
     }
@@ -460,7 +468,7 @@ async function resolveCurrentTurn(gameId: string): Promise<
     // Only in the settings table: `<td class=small_text>Day Limit:</td><td class=small_text>30</td>`
     // ("Off" when unset, which the \d+ skips).
     const dayLimit = Number(html.match(/Day Limit:\s*<\/td>\s*<td[^>]*>\s*(\d+)/i)?.[1]) || undefined;
-    return { username, countryCode, countryName, co, units, stats: parseTurnStats(html, curId), day, dayLimit };
+    return { username, countryCode, countryName, co, units, stats: parseTurnStats(html, curId), board: parseBoardFacts(html), day, dayLimit };
   } catch (err) {
     console.error('resolveCurrentTurn failed', err);
     return undefined;
@@ -507,12 +515,77 @@ async function reelWithMemory(gameId: string, meta: NextTurnMeta, fresh = false)
   const ref = getFirestore().collection('reelCaptions').doc(String(gameId));
   const recent = await ref.get().then((d) => (d.exists ? ((d.data()?.lines as string[]) || []) : [])).catch(() => [] as string[]);
   const r = await fetchReel(gameId, { day: meta.day, players: meta.players?.length || undefined, recent, language: meta.language, languages: meta.languages,
-    toMove: meta.playerName || meta.socketPlayerName, fresh, since: meta.reelSince });
+    toMove: meta.playerName || meta.socketPlayerName, fresh, since: meta.reelSince, upto: meta.reelUpto });
   if (r && r !== NO_REEL && r.captions.length) {
     await ref.set({ lines: rememberCaptions(recent, r.captions), updatedAt: FieldValue.serverTimestamp() })
       .catch((err) => console.warn(`reelCaptions ${gameId}: not saved`, err));
   }
   return r;
+}
+
+/** /pings smart (smart-ping.ts, interest.ts): the ping shows the most interesting update since the
+ *  chat's last ping, the reel only when it is the best of them. Its inputs cost no AWBW requests:
+ *  the turn samples Com Tower stores anyway, the page this turn already read (`turn`), the odds
+ *  service (which reuses the page the strategy note fetched) and the reel service's score, which
+ *  records nothing (no captions, no Chrome) unless the reel is picked. Returns the chat's memory to
+ *  store once the ping is sent. */
+async function buildSmartMessage(
+  gameId: string,
+  meta: NextTurnMeta,
+  gg: GroupGame,
+  turn: { stats?: TurnStats; board?: BoardFacts } | undefined,
+  army?: { code?: string; name?: string },
+  unit?: { name: string },
+  co?: { name?: string; imageUrl?: string }
+): Promise<{ payload: RenderPayload; memory?: Record<string, unknown> }> {
+  if (!reelWanted(meta, !!reelConfig()) || !turn?.stats) return { payload: await buildMessage(gameId, meta, army, unit, co) };
+  const now = turn.stats;
+  const [base, samples, odds, score] = await Promise.all([
+    buildMessageBase(gameId, meta, army, unit, co),
+    loadSamples(gameId),
+    fetchOdds(gameId, oddsConfig(), fetch, 20000, true),
+    fetchReelScore(gameId, { day: meta.day, players: meta.players?.length || undefined, since: meta.reelSince }),
+  ]);
+  const before = samples.filter((x) => x.day < now.day || (x.day === now.day && x.turnPlayerId !== now.turnPlayerId));
+  const last = sampleAt(samples, gg.lastPing?.day, gg.lastPing?.awbwUsername) ?? before[before.length - 1];
+  const input: PickInput = {
+    now, last, round: roundBefore(samples, now), board: turn.board, odds: oddsInput(odds, now),
+    reel: score && score !== NO_REEL ? { top: score.top, kill: score.kill } : null,
+    builds: score && score !== NO_REEL ? score.builds : 0, formats: SMART_FORMATS,
+  };
+  const mem = loadMemory(gg.pickMemory, gameId);
+  const p = pickUpdate(input, mem);
+  console.log(`[smart] group ${gg.groupId.substring(0, 16)} game ${gameId} day ${now.day} ${meta.playerName ?? ''}: ${describePick(p)}`);
+  const link = gameLink(gameId);
+  const textOnly: RenderPayload = { ...base, imageUrl: undefined, imageData: undefined, imageContentType: undefined, imageFilename: undefined };
+  const sent = (payload: RenderPayload, format: PickResult['format']) => {
+    void track('turn alert', { game: gameId }, { kind: 'turn', video: format === 'reel' ? 'reel' : `smart ${format}`,
+      ...(meta.reelSince ? { span: 'since last ping' } : {}) });
+    return { payload, memory: storeMemory(rememberPick(mem, { ...p, format }, input), gameId) };
+  };
+  if (p.format === 'reel' && score && score !== NO_REEL) {
+    const r = await reelWithMemory(gameId, { ...meta, reelUpto: score.turn });
+    if (r && r !== NO_REEL) {
+      return sent({ ...base, text: link, fallbackText: failWhale(link, meta.playerName || meta.socketPlayerName), imageUrl: undefined,
+        imageData: r.dataB64, imageContentType: r.contentType, imageFilename: r.filename }, 'reel');
+    }
+    console.warn(`[smart] reel for game ${gameId} ${r === NO_REEL ? 'had nothing' : 'failed'}: text instead`);
+  }
+  if (p.format === 'odds' && odds) {
+    const png = await oddsChart(odds, gameId, meta.gameName, renderUrl);
+    if (png) {
+      return sent({ ...textOnly, text: `${formatOdds(odds, meta.gameName)} ${link}`, fallbackText: base.text,
+        imageData: png.toString('base64'), imageContentType: 'image/png', imageFilename: `odds-${gameId}.png` }, 'odds');
+    }
+  }
+  if (p.format === 'card' && p.card) {
+    const png = await statCardPng(p.card, `Day ${now.day}${meta.gameName ? ` · ${meta.gameName}` : ''}`, renderUrl);
+    if (png) {
+      return sent({ ...textOnly, text: link, fallbackText: base.text,
+        imageData: png.toString('base64'), imageContentType: 'image/png', imageFilename: `stats-${gameId}.png` }, 'card');
+    }
+  }
+  return sent(textOnly, 'text');
 }
 
 /** Appends a 1-char '@' placeholder that signal-cli renders as the contact mention.
@@ -1553,6 +1626,7 @@ const HELP_TEXT =
   '/removemod @x        — remove a mod (mod)\n' +
   '/fun [on|off]        — turn highlight reels: each ping shows the moves since the last one (mod)\n' +
   '/notify [named|all]  — ping only named players\' turns (default; bots move quietly) or every turn (mod)\n' +
+  '/pings [smart|reel]  — smart: each ping shows what changed most (reel, odds chart, stat card or text); reel: always the reel (mod)\n' +
   '/remind <dur|off>    — nudge the current player if they sit on their turn (mod)\n' +
   '/stats [metric] [log] — chart the game so far (armyValue, unitValue, funds, income, properties)\n' +
   '/turntime            — how long each player takes per turn, slowest first\n' +
@@ -1597,6 +1671,10 @@ type GroupGame = {
   scope?: 'mine' | 'all';
   /** /notify: ping only named players' turns (default) or every turn. */
   notify?: NotifyMode;
+  /** /pings: "smart" shows the most interesting update each ping (smart-ping.ts); else the reel. */
+  pickMode?: string;
+  /** /pings smart's memory for this game (smart-ping.ts storeMemory). */
+  pickMemory?: Record<string, unknown>;
   lastTurn?: { day?: number | null; awbwUsername?: string };
   /** The turn of the chat's last ping: a named-only chat's next reel covers every turn from it. */
   lastPing?: TurnRef;
@@ -1989,6 +2067,26 @@ async function handleSignalCommandLogged(ctx: CmdCtx): Promise<void> {
     await ggRef(groupId).update({ notify: want, updatedAt: FieldValue.serverTimestamp() });
     logBindingEvent(groupId, 'notify_config', { gameId: gg.gameId, notify: want, actor: { aci: senderAci || null, name: senderName || null } });
     await reply(describeNotify(want, named));
+    return;
+  }
+
+  if (cmd === '/pings') {
+    const want = parsePingsArg(args[0]);
+    if (want === undefined) {
+      await reply(describePings(pingsMode(gg)));
+      return;
+    }
+    if (want === 'bad') {
+      await reply('Usage: /pings smart (show whatever changed most) or /pings reel (a reel every time, the default).');
+      return;
+    }
+    if (!isGgMod(gg, senderAci)) {
+      await reply('Only a mod can change what turn pings show.');
+      return;
+    }
+    await ggRef(groupId).update({ pickMode: want, updatedAt: FieldValue.serverTimestamp() });
+    logBindingEvent(groupId, 'pings_config', { gameId: gg.gameId, pickMode: want, actor: { aci: senderAci || null, name: senderName || null } });
+    await reply(describePings(want));
     return;
   }
 
@@ -3004,7 +3102,13 @@ async function onGroupGameNextTurn(
     // Named-only mode (/notify): a seat nobody in this chat claimed, usually a bot. No ping. With
     // fun on, its reel is still recorded now (and its captions remembered), so the next named
     // player's ping can show every move since the chat's last ping quickly, as one reel.
-    if (reelWanted({ funEnabled: gg.funEnabled }, !!reelConfig())) {
+    if (reelWanted({ funEnabled: gg.funEnabled }, !!reelConfig()) && pingsMode(gg) === 'smart') {
+      // Smart pings record a reel only when one is picked: score the turn now (it archives the
+      // turn's record, so the next ping's combined score and reel need no new AWBW requests).
+      void fetchReelScore(gameId, { day: meta.day, players: info.players.length || undefined })
+        .then((r) => console.log(`[gg] quiet turn score ${gameId}: ${r === NO_REEL ? 'nothing yet' : r ? `top ${r.top}` : 'failed'}`))
+        .catch(() => {});
+    } else if (reelWanted({ funEnabled: gg.funEnabled }, !!reelConfig())) {
       void reelWithMemory(gameId, { day: meta.day, playerName: currentPlayer, socketPlayerName: meta.socketPlayer, players: info.players,
         language: languageOf(gg.players, currentPlayer), languages: languagesOf(gg.players) })
         .then((r) => console.log(`[gg] quiet turn reel ${gameId}: ${r === NO_REEL ? 'nothing yet' : r ? 'recorded' : 'failed'}`))
@@ -3019,7 +3123,21 @@ async function onGroupGameNextTurn(
   }
   const gameName = gg.gameName || (await loadGameName(gameId)) || undefined;
   const since = reelSince(gg);
-  const payload = await buildMessage(
+  const smart = pingsMode(gg) === 'smart';
+  const pingMeta: NextTurnMeta = {
+    day: meta.day,
+    playerName: currentPlayer,
+    socketPlayerName: meta.socketPlayer,
+    players: info.players,
+    members: Object.keys(gg.players || {}),
+    gameName,
+    funEnabled: gg.funEnabled,
+    language: languageOf(gg.players, currentPlayer),
+    languages: languagesOf(gg.players),
+    reelSince: since,
+  };
+  const smartResult = smart ? await buildSmartMessage(gameId, pingMeta, gg, turn, army, unitInfo, co) : undefined;
+  const payload = smartResult ? smartResult.payload : await buildMessage(
     gameId,
     {
       day: meta.day,
@@ -3085,6 +3203,7 @@ async function onGroupGameNextTurn(
         lastTurn: { day: meta.day ?? null, awbwUsername: currentPlayer },
         lastPing: { day: meta.day ?? null, awbwUsername: currentPlayer }, // a combined reel starts here
         lastUnitHp: newUnitHp,
+        ...(smartResult?.memory ? { pickMemory: smartResult.memory } : {}),
         turnStartedAt: Date.now(), // reminder clock: this player's turn started now (from our POV)
         lastReminderAt: null,      // re-arm reminders for the new turn
         updatedAt: FieldValue.serverTimestamp(),

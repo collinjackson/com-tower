@@ -82,7 +82,7 @@ export function busyAnswer(status: number, elapsedMs: number): boolean {
 export async function fetchReel(
   gameId: string | number,
   opts: { day?: number; players?: number; recent?: string[]; language?: string; languages?: Record<string, string>; toMove?: string; fresh?: boolean;
-    since?: { day: number; player: string } },
+    since?: { day: number; player: string }; upto?: number },
   config = reelConfig(),
   fetchImpl: typeof fetch = fetch,
   timeoutMs = opts.since ? Math.max(SPAN_TIMEOUT_MS, config?.timeoutMs ?? 0) : config?.timeoutMs ?? DEFAULT_REEL_TIMEOUT_MS,
@@ -102,7 +102,7 @@ export async function fetchReel(
     }
     const body = JSON.stringify({ gameId: Number(gameId), day: opts.day, players: opts.players, recent: opts.recent?.length ? opts.recent : undefined, language: opts.language || undefined,
       languages: opts.languages, toMove: opts.languages || opts.since ? opts.toMove : undefined, fresh: opts.fresh || undefined,
-      since: opts.since });
+      since: opts.since, upto: opts.upto });
     // The service runs a few instances, one reel each: when they're all busy (a fast run of bot
     // turns, a recap) Cloud Run answers 429 or 503, or 500 when a request waited too long for one. Wait and ask again while the ping can still wait.
     const deadline = Date.now() + timeoutMs;
@@ -132,6 +132,52 @@ export async function fetchReel(
       filename: data.filename || `reel-${gameId}.${isVideo ? 'mp4' : 'gif'}`, captions };
   } catch (err) {
     console.warn(`Reel failed for game ${gameId}:`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+/** The reel service's highlight score for the turn that just ended (or every turn since `since`),
+ *  without recording a reel: POST {url} {"gameId", "day"?, "players"?, "since"?, "scoreOnly": true}
+ *  -> {"score": {"top", "kill", "builds", "turn", "from"}}. `top` is the best moment, in
+ *  army-value-like units (a finished capture is about 4000). Pass `turn` back as the reel's `upto`
+ *  when the reel is wanted after all. NO_REEL: nothing finished yet; null: a failure. */
+export type ReelScore = { top: number; kill: boolean; builds: number; turn: number; from: number };
+export async function fetchReelScore(
+  gameId: string | number,
+  opts: { day?: number; players?: number; since?: { day: number; player: string } },
+  config = reelConfig(),
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 60_000,
+): Promise<ReelScore | typeof NO_REEL | null> {
+  if (!config) return null;
+  try {
+    const id = await identityToken(new URL(config.url).origin, fetchImpl);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (id) headers.Authorization = `Bearer ${id}`;
+    if (config.token) {
+      headers['X-Reel-Token'] = config.token;
+      if (!id) headers.Authorization = `Bearer ${config.token}`;
+    }
+    const body = JSON.stringify({ gameId: Number(gameId), day: opts.day, players: opts.players, since: opts.since, scoreOnly: true });
+    const deadline = Date.now() + timeoutMs;
+    let res: Response;
+    for (let attempt = 1; ; attempt++) {
+      const sent = Date.now();
+      res = await fetchImpl(config.url, { method: 'POST', headers, body, signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
+      if (!busyAnswer(res.status, Date.now() - sent)) break;
+      const wait = Math.min(3000 * attempt, deadline - Date.now() - 10_000);
+      if (wait <= 0) break;
+      await new Promise((r) => setTimeout(r, wait));
+    }
+    if (!res.ok) {
+      console.warn(`Reel score failed for game ${gameId}: ${res.status}`);
+      return null;
+    }
+    const d = (await res.json()) as { score?: Partial<ReelScore>; error?: string };
+    if (!d?.score || typeof d.score.top !== 'number') return d?.error ? NO_REEL : null;
+    return { top: d.score.top, kill: !!d.score.kill, builds: Number(d.score.builds) || 0, turn: Number(d.score.turn), from: Number(d.score.from) };
+  } catch (err) {
+    console.warn(`Reel score failed for game ${gameId}:`, err instanceof Error ? err.message : err);
     return null;
   }
 }

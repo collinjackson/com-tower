@@ -48,6 +48,7 @@ Send `/help` in the group for the full command list.
 | `/players` | anyone | Show the roster |
 | `/fun [on\|off]` | mod | Turn highlight reels on or off |
 | `/notify [named\|all]` | mod | Ping only named players' turns (default) or every turn |
+| `/pings [smart\|reel]` | mod | `smart`: each ping shows what changed most (the reel, the odds chart, a stat card, or text); `reel` (default): a reel every time |
 | `/status` | anyone | Current watch state |
 | `/sync` | anyone | Check AWBW now; post if a turn was missed |
 | `/reel` | anyone | Record the last turn's video again and post it |

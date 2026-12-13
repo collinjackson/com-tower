@@ -149,6 +149,8 @@ export type PickInput = {
   reel?: { top: number; kill?: boolean } | null;
   /** Units built since the last ping, all sides (from the turns' actions or the unit count). */
   builds?: number;
+  /** The formats the caller can send (default all): the others score 0. */
+  formats?: Format[];
 };
 
 export type PickMemory = {
@@ -383,6 +385,25 @@ export function boardScore(input: PickInput, mem: PickMemory, w: Weights = WEIGH
   return { score: w.board.base + builds + (stale ? w.board.stale : 0), why: `${input.builds ?? 0} built${stale ? ', no board picture lately' : ''}` };
 }
 
+/** What oddsInput needs of the odds service's answer (odds.ts Odds). */
+export type OddsLike = { day?: number; sides: Array<{ players: string[]; chance: number }>; history?: Array<{ day: number; chances: number[] }> };
+
+/** The picker's odds input: each side's chance by its side key, as a mean over the last round of
+ *  the odds history (the odds rise and fall with whose turn it is) plus now. */
+export function oddsInput(o: OddsLike | null | undefined, now: TurnStats): PickInput['odds'] {
+  if (!o || o.sides.length < 2) return null;
+  const ss = sides(now);
+  const keyOf = o.sides.map((side) => ss.find((s) => side.players.some((p) => s.players.includes(p)))?.key);
+  if (keyOf.some((k) => !k)) return null;
+  const seats = Object.values(now.players).filter((p) => !p.eliminated).length;
+  const day = o.day ?? now.day;
+  const recent = (o.history ?? []).filter((p) => p.day >= day - 1).slice(-(seats - 1));
+  const rows = [...recent.map((p) => p.chances), o.sides.map((s) => s.chance)];
+  const chances: Record<string, number> = {};
+  keyOf.forEach((k, i) => { chances[k!] = rows.reduce((a, r) => a + (r[i] ?? 0), 0) / rows.length; });
+  return { chances, points: (o.history?.length ?? 0) + 1 };
+}
+
 // ---- the pick -----------------------------------------------------------------------------------
 
 /** Score every candidate and pick one. `mem` is not changed: call remember() with the result. */
@@ -402,7 +423,8 @@ export function pick(input: PickInput, mem: PickMemory = emptyMemory(), w: Weigh
     for (let i = mem.recent.length - 1; i >= 0 && mem.recent[i] === f && n < 3; i--) n++;
     return n;
   };
-  const candidates = raw.map((c) => ({
+  const allowed = (f: Format) => f === 'text' || !input.formats || input.formats.includes(f);
+  const candidates = raw.map((c) => (allowed(c.format) ? c : { ...c, raw: 0, why: 'not available' })).map((c) => ({
     ...c,
     score: c.format === 'text' || c.raw >= w.variety.clearlyBest ? c.raw : Math.max(0, c.raw - w.variety.repeat * run(c.format)),
   }));

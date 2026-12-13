@@ -302,6 +302,16 @@ nothing to record: the ping goes out with no image. A non-2xx answer, an excepti
 A square GIF of a few seconds, under a few MB, previews best in chats. Fetch from AWBW gently:
 one game's turn at a time, each replay once.
 
+**Scores (`/pings smart`).** A chat with `/pings smart` first asks the service how eventful the turn
+was, without a recording: the same request plus `"scoreOnly": true` answers
+`{"score": {"top": 12500, "kill": true, "builds": 3, "turn": 41, "from": 37}}`, where `top` is the
+turn's best moment in army-value-like units (a finished capture about 4000, a big kill 10000 or
+more, an HQ about to fall 30000 or more) and `turn`/`from` the last finished turn and the first one
+the score covers. Com Tower compares it with the odds and what changed in the game
+(`bot/src/interest.ts`), and asks for the reel only when it is the most interesting update,
+sending `"upto": turn` so the service needn't look for the newest turn again. A service without
+scores answers with no `score`; the ping then shows the other updates or text.
+
 **Recaps (optional).** `/recap`, and the end of a watched game, ask the same service's `/recap`
 (beside `REEL_URL`: `https://host/reel` -> `https://host/recap`) for the game in its biggest moments:
 
