@@ -27,6 +27,20 @@ Required:
 Optional: `AWBW_WS_BASE` (default `wss://awbw.amarriner.com`), `RENDER_BYPASS_TOKEN`,
 `JOIN_SHIM_URL`/`JOIN_SHIM_SECRET`.
 
+## Tournaments (optional)
+
+`src/tournament.ts`: Battle Lab posts a tournament's events to `POST /tournament/event` (bearer
+`TOURNAMENT_EVENTS_SECRET`). Com Tower posts the schedule, games starting, results and standings in
+the chats that follow the tournament (`TOURNAMENT_ANNOUNCE_GROUP`, plus any group that ran
+`/tournament follow`), and DMs each player of a game that's ready on AWBW its join link and
+password. A DM goes only to a Signal account that claimed that AWBW name and is a member of
+`TOURNAMENT_PLAYERS_GROUP`. `GET /tournament/links` (same bearer) lists the AWBW names that would
+get one.
+
+- `TOURNAMENT_DRY_RUN`: on unless exactly `0`. Messages are logged with links and passwords masked, never sent.
+- `TOURNAMENT_SEND_GAP_MS`: time between sends (default 4000).
+- `TOURNAMENT_COMMAND=1` turns on `/tournament` in groups. With no argument it shows the standings and the next games; `me` or `<awbw name>` shows one player's games; `follow` and `unfollow` work only where an organizer is a member; `set <player> <player> <awbw id|none>` is for organizers only and needs `TOURNAMENT_KEY`. Settings: `TOURNAMENT_SLUG`, `TOURNAMENT_API` (Battle Lab's relay), `TOURNAMENT_SITE`, and `TOURNAMENT_OPERATORS` (comma-separated Signal ACIs or numbers).
+
 ## Deploy
 
 The bot does **not** auto-deploy (no CI). Deploy manually from this directory:

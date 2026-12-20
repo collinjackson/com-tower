@@ -27,6 +27,11 @@ import { oddsInput, pick as pickUpdate, remember as rememberPick, type BoardFact
 import { describePick, describePings, loadMemory, loadSamples, parsePingsArg, pingsMode, roundBefore, sampleAt, SMART_FORMATS,
   statCardPng, storeMemory } from './smart-ping.js';
 import { parseBoardFacts } from './board-facts.js';
+import {
+  authorized as tournamentAuthorized, claimsFromGroupGames, eventDocId, handleEvent as handleTournamentEvent, isOperator,
+  Outbox as TournamentOutbox, overviewText, parseTournamentArgs, playerText, resolveLinks, tournamentConfig, TOURNAMENT_USAGE,
+  type Claim, type TournamentDoc,
+} from './tournament.js';
 import { fetchReelScore } from './reel.js';
 import {
   backfillFromReplay,
@@ -1780,7 +1785,7 @@ async function handleSignalCommandLogged(ctx: CmdCtx): Promise<void> {
     return;
   }
   if (cmd === '/help') {
-    await reply(HELP_TEXT);
+    await reply(TOURNAMENT_COMMAND ? `${HELP_TEXT}\n\nTournament:\n${TOURNAMENT_USAGE}` : HELP_TEXT);
     return;
   }
 
@@ -1882,6 +1887,11 @@ async function handleSignalCommandLogged(ctx: CmdCtx): Promise<void> {
   }
   if (cmd === '/odds') {
     await handleOdds(reply, args, gg?.gameId, (t, a) => sendGroupRaw(groupId, t, undefined, a));
+    return;
+  }
+
+  if (cmd === '/tournament' && TOURNAMENT_COMMAND) {
+    await handleTournamentCommand(ctx, gg, reply);
     return;
   }
 
@@ -3498,6 +3508,173 @@ function firestoreLeaseStore(db: Firestore): LeaseStore {
   };
 }
 
+// Tournaments (tournament.ts, 2026-12-20): Battle Lab's events in, announcements and the players'
+// game DMs out (TOURNAMENT_DRY_RUN on unless "0"), and /tournament in a chat (TOURNAMENT_COMMAND=1).
+const tcfg = tournamentConfig();
+const TOURNAMENT_COMMAND = (process.env.TOURNAMENT_COMMAND || '').trim() === '1';
+const TOURNAMENT_API = (process.env.TOURNAMENT_API || 'https://battle-lab-yhdhzp5hlq-uc.a.run.app').replace(/\/+$/, '');
+const TOURNAMENT_SITE = (process.env.TOURNAMENT_SITE || 'https://battlelab.tv').replace(/\/+$/, '');
+const TOURNAMENT_SLUG = (process.env.TOURNAMENT_SLUG || '').trim();
+// Straight to the backend, not sendDirect/sendGroupRaw: those copy the text into the command log,
+// and a game DM holds its password.
+const tournamentOutbox = new TournamentOutbox(tcfg, {
+  group: (g, text) => requireMessaging().sendToGroup(g, { message: text }),
+  dm: (to, text) => requireMessaging().sendToPerson(to, { message: text }),
+  log: (line) => console.log(line),
+});
+
+let tournamentGroupsCache: { at: number; groups: any[] } | null = null;
+/** Ids (ACIs, and numbers where shown) of a group's members, from the platform; cached 5 min. */
+async function tournamentGroupMembers(groupId: string): Promise<Set<string>> {
+  if (!tournamentGroupsCache || Date.now() - tournamentGroupsCache.at > 5 * 60_000) {
+    tournamentGroupsCache = { at: Date.now(), groups: await requireMessaging().listGroups({ timeoutMs: 60_000 }) };
+  }
+  const g = tournamentGroupsCache.groups.find((x: any) => x.id === groupId || x.internal_id === groupId || `group.${x.internal_id}` === groupId);
+  const ms: any[] = g?.members || [];
+  return new Set(ms.map((m: any) => (typeof m === 'string' ? m : m?.uuid || m?.number)).filter(Boolean));
+}
+
+/** Every claim of an AWBW name on this platform: group games' rosters and DM /iam. */
+async function tournamentClaims(): Promise<Claim[]> {
+  const db = getFirestore();
+  const [gg, dm] = await Promise.all([db.collection('groupGames').get(), db.collection('dmPeople').get()]);
+  const claims = claimsFromGroupGames(gg.docs.map((d) => d.data() as any), PLATFORM);
+  for (const d of dm.docs) {
+    const m = /^([a-z0-9-]+)\.([0-9a-f]+)$/.exec(d.id);
+    const name = d.get('awbwName');
+    if (m && m[1] === PLATFORM && typeof name === 'string' && name) {
+      claims.push({ awbw: name, id: Buffer.from(m[2], 'hex').toString('utf8'), how: 'dm' });
+    }
+  }
+  return claims;
+}
+
+async function tournamentLinks() {
+  if (!tcfg.playersGroup) return { links: new Map<string, string>(), ambiguous: [] as string[] };
+  return resolveLinks(await tournamentClaims(), await tournamentGroupMembers(tcfg.playersGroup));
+}
+
+function tournamentFollowRef(slug: string) {
+  return getFirestore().collection('tournamentFollows').doc(`${PLATFORM}.${slug}`);
+}
+
+async function tournamentGroups(slug: string): Promise<string[]> {
+  const snap = await tournamentFollowRef(slug).get();
+  const followed: string[] = (snap.exists && (snap.get('groups') as string[])) || [];
+  return [...(tcfg.announceGroup ? [tcfg.announceGroup] : []), ...followed];
+}
+
+/** Records an event id (the type only, never the body); false if it was seen. Dry runs keep their own. */
+async function tournamentFirstTime(id: string): Promise<boolean> {
+  const key = `${tcfg.dryRun ? 'dry:' : ''}${id}`;
+  try {
+    await getFirestore().collection('tournamentEvents').doc(eventDocId(key)).create({
+      id: key, platform: PLATFORM, at: FieldValue.serverTimestamp(),
+    });
+    return true;
+  } catch (err: any) {
+    if (err?.code === 6 || /already exists/i.test(String(err?.message))) return false;
+    throw err;
+  }
+}
+
+const tournamentDeps = {
+  cfg: tcfg,
+  firstTime: tournamentFirstTime,
+  links: tournamentLinks,
+  groups: tournamentGroups,
+  outbox: tournamentOutbox,
+  log: (line: string) => console.log(line),
+};
+
+async function fetchTournamentDoc(slug: string): Promise<TournamentDoc | null> {
+  const res = await fetch(`${TOURNAMENT_API}/tournament/${encodeURIComponent(slug)}.json`, { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) return null;
+  return (await res.json()) as TournamentDoc;
+}
+
+/** The sender's AWBW name: this chat's roster, else their one claim anywhere on this platform. */
+async function tournamentMyName(gg: GroupGame | undefined, aci?: string): Promise<string | undefined> {
+  if (!aci) return undefined;
+  const here = Object.entries(gg?.players || {}).find(([, p]) => p?.aci === aci)?.[0];
+  if (here) return here;
+  const names = [...new Set((await tournamentClaims()).filter((c) => c.id === aci).map((c) => c.awbw.toLowerCase()))];
+  return names.length === 1 ? names[0] : undefined;
+}
+
+async function handleTournamentCommand(ctx: CmdCtx, gg: GroupGame | undefined, reply: (t: string) => Promise<void>): Promise<void> {
+  const slug = TOURNAMENT_SLUG;
+  if (!slug) {
+    await reply('No tournament is set up here.');
+    return;
+  }
+  const c = parseTournamentArgs(ctx.args);
+  const page = `${TOURNAMENT_SITE}/t/${slug}`;
+  const operator = isOperator([ctx.senderAci, ctx.senderNumber]);
+  if (c.kind === 'usage') {
+    await reply(TOURNAMENT_USAGE);
+    return;
+  }
+  if (c.kind === 'follow' || c.kind === 'unfollow') {
+    // Only where the organizer is a member: a chat can't sign itself up for a tournament's news
+    // without them.
+    const members = operator ? new Set<string>() : await tournamentGroupMembers(ctx.groupId).catch(() => new Set<string>());
+    if (!operator && !isOperator([...members])) {
+      await reply('Only a chat the organizer is in can follow the tournament.');
+      return;
+    }
+    await tournamentFollowRef(slug).set(
+      { groups: c.kind === 'follow' ? FieldValue.arrayUnion(ctx.groupId) : FieldValue.arrayRemove(ctx.groupId), updatedAt: FieldValue.serverTimestamp() },
+      { merge: true }
+    );
+    await reply(c.kind === 'follow'
+      ? `This chat will get the tournament's schedule, games, results and standings.${tcfg.dryRun ? ' Announcements are switched off for now.' : ''}`
+      : 'This chat won\'t get the tournament\'s news any more.');
+    return;
+  }
+  if (c.kind === 'set') {
+    if (!operator) {
+      await reply('Only the organizer can set games.');
+      return;
+    }
+    const key = process.env.TOURNAMENT_KEY?.trim();
+    if (!key) {
+      await reply('Setting games from chat isn\'t configured (no TOURNAMENT_KEY).');
+      return;
+    }
+    try {
+      const res = await fetch(`${TOURNAMENT_API}/tournament/${encodeURIComponent(slug)}/game`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ players: c.players, awbw: c.awbw }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body: any = await res.json().catch(() => ({}));
+      if (res.ok) await reply(c.awbw ? `${c.players[0]} vs ${c.players[1]}: AWBW game ${c.awbw}.` : `${c.players[0]} vs ${c.players[1]}: game id cleared.`);
+      else await reply(`Battle Lab said no: ${typeof body?.error === 'string' ? body.error.slice(0, 120) : res.status}.`);
+    } catch (err) {
+      console.error('[tournament] set failed', err);
+      await reply('I couldn\'t reach Battle Lab just now.');
+    }
+    return;
+  }
+  const doc = await fetchTournamentDoc(slug).catch(() => null);
+  if (!doc) {
+    await reply('I couldn\'t reach the tournament page just now.');
+    return;
+  }
+  if (c.kind === 'overview') {
+    await reply(overviewText(doc, page));
+    return;
+  }
+  const name = c.name ?? (await tournamentMyName(gg, ctx.senderAci));
+  if (!name) {
+    await reply('Which player? /tournament <awbw name>, or claim yours with /iam <awbw name>.');
+    return;
+  }
+  await reply(playerText(doc, name) ?? `${name} isn't in ${doc.name || 'the tournament'}.`);
+}
+
 async function main() {
   ensureFirebase();
   const db = getFirestore();
@@ -3602,6 +3779,37 @@ async function main() {
             2
           )
         );
+        return;
+      }
+      // Battle Lab's tournament events (tournament.ts). The bearer is TOURNAMENT_EVENTS_SECRET.
+      if (url.pathname === '/tournament/event' || url.pathname === '/tournament/links') {
+        res.setHeader('Content-Type', 'application/json');
+        if (!tournamentAuthorized(_.headers['authorization'], tcfg.secret)) {
+          res.statusCode = tcfg.secret ? 401 : 404;
+          res.end(JSON.stringify({ error: tcfg.secret ? 'Unauthorized' : 'Not configured' }));
+          return;
+        }
+        try {
+          if (url.pathname === '/tournament/links') {
+            // Who would get a game DM: AWBW names only, never Signal ids.
+            const { links, ambiguous } = await tournamentLinks();
+            res.statusCode = 200;
+            res.end(JSON.stringify({ dryRun: tcfg.dryRun, playersGroup: !!tcfg.playersGroup, linked: [...links.keys()].sort(), ambiguous }));
+            return;
+          }
+          if (_.method !== 'POST') {
+            res.statusCode = 405;
+            res.end(JSON.stringify({ error: 'POST' }));
+            return;
+          }
+          const [status, out] = await handleTournamentEvent(await readJsonBody(_ as any), tournamentDeps);
+          res.statusCode = status;
+          res.end(JSON.stringify(out));
+        } catch (err: any) {
+          console.error('[tournament] event failed:', err?.code ?? '', String(err?.message ?? err).slice(0, 200));
+          res.statusCode = 500;
+          res.end(JSON.stringify({ error: 'failed' }));
+        }
         return;
       }
       if (url.pathname === '/send-verification' && _.method === 'POST') {
