@@ -19,6 +19,8 @@ test('dry run is the default; only "0" turns sending on', () => {
   assert.equal(tournamentConfig({ TOURNAMENT_DRY_RUN: 'false' }).dryRun, true);
   assert.equal(tournamentConfig({ TOURNAMENT_DRY_RUN: '0' }).dryRun, false);
   assert.equal(tournamentConfig({}).gapMs, 4000);
+  assert.equal(tournamentConfig({}).dms, false);
+  assert.equal(tournamentConfig({ TOURNAMENT_DMS: '1' }).dms, true);
   assert.equal(tournamentConfig({ TOURNAMENT_SEND_GAP_MS: '10' }).gapMs, 4000); // never faster than 1 s
 });
 
@@ -147,10 +149,9 @@ test('handleEvent: repeats dropped, bad bodies refused, nothing echoed', async (
   assert.equal((await handleEvent({ nope: 1 }, deps))[0], 400);
   const [status, body] = await handleEvent(ready, deps);
   assert.equal(status, 200);
-  assert.deepEqual(body, { ok: true, dryRun: true, messages: 2, unlinked: ['bo'] });
+  assert.deepEqual(body, { ok: true, dryRun: true, messages: 1, unlinked: [] }); // DMs off by default: the announcement only
   assert.deepEqual((await handleEvent(ready, deps))[1], { ok: true, repeat: true });
   await new Promise((r) => setImmediate(r));
-  assert.ok(lines.some((l) => l.startsWith('[tournament] no DM for bo')));
   assert.ok(!lines.join('\n').includes('pw-secret'));
 });
 
@@ -215,4 +216,17 @@ test('rules: bans for every map and for this map', () => {
   const r = { funds: 2000, fog: false, powers: true, weather: 'Clear', banned: ['Stealth'], banned_by_map: { '7': ['Mega Tank'] } };
   assert.equal(rulesText(r, 7), 'High Funds (2,000 per property), no fog, CO powers on, weather Clear, banned: Stealth, Mega Tank');
   assert.equal(rulesText(r, 8), 'High Funds (2,000 per property), no fog, CO powers on, weather Clear, banned: Stealth');
+});
+
+test('with TOURNAMENT_DMS=1 a ready game DMs its linked players', async () => {
+  const lines: string[] = [];
+  const deps = {
+    cfg: tournamentConfig({ TOURNAMENT_DMS: '1' }),
+    firstTime: async () => true,
+    links: async () => ({ links: new Map([['ann', 'u1']]), ambiguous: [] }),
+    groups: async () => ['group.main'],
+    outbox: new Outbox({ dryRun: true, gapMs: 4000 }, { group: async () => {}, dm: async () => {}, log: (l) => lines.push(l) }),
+    log: (l: string) => lines.push(l),
+  };
+  assert.deepEqual((await handleEvent(ready, deps))[1], { ok: true, dryRun: true, messages: 2, unlinked: ['bo'] });
 });

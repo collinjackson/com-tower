@@ -32,7 +32,7 @@ Optional: `AWBW_WS_BASE` (default `wss://awbw.amarriner.com`), `RENDER_BYPASS_TO
 `src/tournament.ts`: Battle Lab posts a tournament's events to `POST /tournament/event` (bearer
 `TOURNAMENT_EVENTS_SECRET`). Com Tower posts the schedule, games starting, results and standings in
 the chats that follow the tournament (`TOURNAMENT_ANNOUNCE_GROUP`, plus any group that ran
-`/tournament follow`), and DMs each player of a game that's ready on AWBW its join link and
+`/tournament follow`). With `TOURNAMENT_DMS=1` (off by default) it also DMs each player of a game that's ready on AWBW its join link and
 password. A DM goes only to a Signal account that claimed that AWBW name and is a member of
 `TOURNAMENT_PLAYERS_GROUP`. `GET /tournament/links` (same bearer) lists the AWBW names that would
 get one.

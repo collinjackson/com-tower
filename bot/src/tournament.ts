@@ -5,7 +5,8 @@
 //   - the tournament chats (TOURNAMENT_ANNOUNCE_GROUP, and any group that ran /tournament follow) get the schedule, each game as it starts
 //     (with a link to watch), each result (with the replay), the standings after it, and the final
 //     table;
-//   - each player of a game that's ready on AWBW gets a DM with its join link, password, map, tier,
+//   - with TOURNAMENT_DMS=1 (off by default, 2026-12-20: AWBW's invitation already reaches the
+//     players), each player of a game that's ready on AWBW gets a DM with its join link, password, map, tier,
 //     allowed COs and first player. Only a player Com Tower can tie to that AWBW name gets one: a
 //     Signal account that claimed the name (/iam, /setplayer, or /iam in a DM) and is a member of
 //     the players' group (TOURNAMENT_PLAYERS_GROUP). Anyone can claim any name, so membership of a
@@ -63,12 +64,15 @@ export type TournamentConfig = {
   announceGroup?: string;
   playersGroup?: string;
   gapMs: number;
+  /** Game DMs to the two players (TOURNAMENT_DMS=1). Off: AWBW's own invitation already reaches them. */
+  dms: boolean;
 };
 
 export function tournamentConfig(env: NodeJS.ProcessEnv = process.env): TournamentConfig {
   const gap = Number(env.TOURNAMENT_SEND_GAP_MS);
   return {
     dryRun: (env.TOURNAMENT_DRY_RUN ?? '').trim() !== '0',
+    dms: (env.TOURNAMENT_DMS ?? '').trim() === '1',
     secret: env.TOURNAMENT_EVENTS_SECRET?.trim() || undefined,
     announceGroup: env.TOURNAMENT_ANNOUNCE_GROUP?.trim() || undefined,
     playersGroup: env.TOURNAMENT_PLAYERS_GROUP?.trim() || undefined,
@@ -201,7 +205,7 @@ export type Links = Map<string, string>;
 export type Plan = { sends: Outgoing[]; unlinked: string[]; skipped: string[] };
 
 /** What one event should send. */
-export function plan(e: TournamentEvent, links: Links, groups: string[]): Plan {
+export function plan(e: TournamentEvent, links: Links, groups: string[], dms = true): Plan {
   const sends: Outgoing[] = [];
   const unlinked: string[] = [];
   const skipped: string[] = [];
@@ -211,7 +215,7 @@ export function plan(e: TournamentEvent, links: Links, groups: string[]): Plan {
     else if (!clean(text)) skipped.push('announcement: banned word');
     else for (const g of [...new Set(groups)]) sends.push({ kind: 'group', groupId: g, text, eventId: e.id });
   }
-  if (e.type === 'game_ready') {
+  if (e.type === 'game_ready' && dms) {
     for (const p of e.players || []) {
       const to = links.get(norm(p));
       if (!to) {
@@ -349,8 +353,8 @@ export async function handleEvent(body: unknown, deps: HandleDeps): Promise<[num
     return [400, { error: 'not a tournament event' }];
   }
   if (!(await deps.firstTime(e.id))) return [200, { ok: true, repeat: true }];
-  const { links, ambiguous } = e.type === 'game_ready' ? await deps.links() : { links: new Map<string, string>(), ambiguous: [] as string[] };
-  const p = plan(e, links, announcement(e) ? await deps.groups(e.slug) : []);
+  const { links, ambiguous } = e.type === 'game_ready' && deps.cfg.dms ? await deps.links() : { links: new Map<string, string>(), ambiguous: [] as string[] };
+  const p = plan(e, links, announcement(e) ? await deps.groups(e.slug) : [], deps.cfg.dms);
   for (const u of p.unlinked) {
     const why = ambiguous.includes(norm(u)) ? 'two members claim that name' : 'no Signal account in the players group claims that name';
     deps.log(`[tournament] no DM for ${u} (${e.id.split(':').slice(0, 2).join(':')}): ${why}`);
