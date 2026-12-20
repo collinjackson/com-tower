@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  authorized, claimsFromGroupGames, clean, cosText, handleEvent, isOperator, logLine, Outbox, overviewText,
+  rulesText, authorized, claimsFromGroupGames, clean, cosText, handleEvent, isOperator, logLine, Outbox, overviewText,
   parseTournamentArgs, plan, playerText, redact, resolveLinks, tournamentConfig, type TournamentEvent,
 } from './tournament.ts';
 
@@ -209,4 +209,10 @@ test('operators', () => {
   assert.equal(isOperator([undefined, '+15550000'], env), true);
   assert.equal(isOperator(['aci-2'], env), false);
   assert.equal(isOperator(['aci-1'], {}), false);
+});
+
+test('rules: bans for every map and for this map', () => {
+  const r = { funds: 2000, fog: false, powers: true, weather: 'Clear', banned: ['Stealth'], banned_by_map: { '7': ['Mega Tank'] } };
+  assert.equal(rulesText(r, 7), 'High Funds (2,000 per property), no fog, CO powers on, weather Clear, banned: Stealth, Mega Tank');
+  assert.equal(rulesText(r, 8), 'High Funds (2,000 per property), no fog, CO powers on, weather Clear, banned: Stealth');
 });

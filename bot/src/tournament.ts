@@ -19,7 +19,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 export type Row = { rank: number; name: string; wins: number; losses: number; draws?: number; left?: number };
-export type MapRef = { name?: string | null; url?: string | null };
+export type MapRef = { name?: string | null; url?: string | null; id?: number | null };
 export type TournamentEvent = {
   v: number;
   id: string;
@@ -38,7 +38,7 @@ export type TournamentEvent = {
   cos?: Record<string, string[]>;
   tier_list?: string;
   map?: MapRef;
-  rules?: { funds?: number; fog?: boolean; powers?: boolean; weather?: string; bans?: string };
+  rules?: { funds?: number; fog?: boolean; powers?: boolean; weather?: string; bans?: string; banned?: string[]; banned_by_map?: Record<string, string[]> };
   awbw_id?: number;
   join_url?: string;
   watch_url?: string;
@@ -125,13 +125,15 @@ export function cosText(cos: Record<string, string[]> | undefined, tierList?: st
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} or ${parts[parts.length - 1]}`;
 }
 
-export function rulesText(r: TournamentEvent['rules']): string {
+export function rulesText(r: TournamentEvent['rules'], mapId?: number | null): string {
   const out: string[] = [];
+  const banned = [...(r?.banned || []), ...((mapId != null && r?.banned_by_map?.[String(mapId)]) || [])];
   if (r?.funds) out.push(`High Funds (${r.funds.toLocaleString('en-US')} per property)`);
   out.push(r?.fog ? 'fog on' : 'no fog');
   out.push(r?.powers === false ? 'CO powers off' : 'CO powers on');
   if (r?.weather) out.push(`weather ${r.weather}`);
-  if (r?.bans) out.push(`unit bans: ${r.bans}`);
+  if (banned.length) out.push(`banned: ${[...new Set(banned)].join(', ')}`);
+  else if (r?.bans) out.push(`unit bans: ${r.bans}`);
   return out.join(', ');
 }
 
@@ -189,7 +191,7 @@ export function readyDm(e: TournamentEvent, me: string): string {
     `Map: ${mapText(e.map, true)}`,
     `Tier: ${e.tier}. COs: ${cosText(e.cos, e.tier_list)}.`,
     !e.first ? 'Take either seat: the first seat moves first.' : `${norm(e.first) === norm(me) ? 'You move' : `${e.first} moves`} first.`,
-    `Rules: ${rulesText(e.rules)}.`,
+    `Rules: ${rulesText(e.rules, e.map?.id)}.`,
   ].join('\n');
 }
 
