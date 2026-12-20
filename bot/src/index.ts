@@ -3802,7 +3802,13 @@ async function main() {
             res.end(JSON.stringify({ error: 'POST' }));
             return;
           }
-          const [status, out] = await handleTournamentEvent(await readJsonBody(_ as any), tournamentDeps);
+          const body = await readJsonBody(_ as any).catch(() => undefined);
+          if (body === undefined) {
+            res.statusCode = 400; // not JSON: refused for good, so Battle Lab doesn't retry it
+            res.end(JSON.stringify({ error: 'not JSON' }));
+            return;
+          }
+          const [status, out] = await handleTournamentEvent(body, tournamentDeps);
           res.statusCode = status;
           res.end(JSON.stringify(out));
         } catch (err: any) {
