@@ -268,8 +268,8 @@ export function eventDocId(id: string): string {
 
 /** A redacted line for the log: where it goes and what it says, links and secrets masked. */
 export function logLine(o: Outgoing, dry: boolean): string {
-  const where = o.kind === 'group' ? 'group' : `dm ${o.awbw}`;
-  return `[tournament]${dry ? ' DRY_RUN' : ''} ${where} (${o.eventId.split(':').slice(0, 3).join(':')}): ${redact(o.text, [o.secret]).replace(/\n/g, ' | ')}`;
+  const where = o.kind === 'group' ? 'group' : `dm ${o.awbw}`; // the id's slug:type (its key may hold ':')
+  return `[tournament]${dry ? ' DRY_RUN' : ''} ${where} (${o.eventId.split(':').slice(0, 2).join(':')}): ${redact(o.text, [o.secret]).replace(/\n/g, ' | ')}`;
 }
 
 export type SendFns = {
@@ -353,7 +353,7 @@ export async function handleEvent(body: unknown, deps: HandleDeps): Promise<[num
   const p = plan(e, links, announcement(e) ? await deps.groups(e.slug) : []);
   for (const u of p.unlinked) {
     const why = ambiguous.includes(norm(u)) ? 'two members claim that name' : 'no Signal account in the players group claims that name';
-    deps.log(`[tournament] no DM for ${u} (${e.id.split(':').slice(0, 3).join(':')}): ${why}`);
+    deps.log(`[tournament] no DM for ${u} (${e.id.split(':').slice(0, 2).join(':')}): ${why}`);
   }
   for (const s of p.skipped) deps.log(`[tournament] skipped ${s} (${e.type})`);
   void deps.outbox.push(...p.sends);

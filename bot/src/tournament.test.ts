@@ -89,7 +89,7 @@ test('COs: a tier holding the banned name is written as "any Tn CO"', () => {
 test('logs mask links and the password', () => {
   const p = plan(ready, new Map([['ann', 'uuid-ann']]), ['group.main']);
   const line = logLine(p.sends[1], true);
-  assert.ok(line.startsWith('[tournament] DRY_RUN dm ann (winter:game_ready:ann|bo):'));
+  assert.ok(line.startsWith('[tournament] DRY_RUN dm ann (winter:game_ready):'));
   assert.ok(!line.includes('pw-secret') && !line.includes('games_id=') && !line.includes('uuid-ann'));
   assert.ok(line.includes('Password: ••••') && line.includes('<awbw.amarriner.com/…>'));
   assert.equal(redact('see https://x.test/a?b=1 now'), 'see <x.test/…> now');
