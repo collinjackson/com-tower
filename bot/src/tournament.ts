@@ -36,6 +36,7 @@ export type TournamentEvent = {
   first?: string;
   tier?: string;
   cos?: Record<string, string[]>;
+  tier_list?: string;
   map?: MapRef;
   rules?: { funds?: number; fog?: boolean; powers?: boolean; weather?: string; bans?: string };
   awbw_id?: number;
@@ -110,13 +111,17 @@ function mapText(m: MapRef | undefined, withLink = false): string {
   return withLink && m?.url ? `${name} ${m.url}` : name;
 }
 
-export function cosText(cos: Record<string, string[]> | undefined): string {
+export function cosText(cos: Record<string, string[]> | undefined, tierList?: string): string {
   const parts: string[] = [];
   for (const [tier, names] of Object.entries(cos || {})) {
     if (!names.length) continue;
     parts.push(names.some((n) => !clean(n)) ? `any ${tier} CO` : names.join(', '));
   }
-  if (!parts.length) return 'see the tournament page';
+  if (!parts.length) {
+    const tiers = Object.keys(cos || {});
+    const list = tierList === 'hf' ? 'High Funds' : tierList && tierList !== 'standard' ? tierList : 'Standard';
+    return tiers.length ? `${tiers[0]} or lower on the ${list} tier list (see the tournament page)` : 'see the tournament page';
+  }
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} or ${parts[parts.length - 1]}`;
 }
 
@@ -182,8 +187,8 @@ export function readyDm(e: TournamentEvent, me: string): string {
     `Join: ${e.join_url}`,
     `Password: ${e.password ?? '(none: ask the organizer)'}`,
     `Map: ${mapText(e.map, true)}`,
-    `Tier: ${e.tier}. COs: ${cosText(e.cos)}.`,
-    `${norm(e.first) === norm(me) ? 'You move' : `${e.first} moves`} first.`,
+    `Tier: ${e.tier}. COs: ${cosText(e.cos, e.tier_list)}.`,
+    !e.first ? 'Take either seat: the first seat moves first.' : `${norm(e.first) === norm(me) ? 'You move' : `${e.first} moves`} first.`,
     `Rules: ${rulesText(e.rules)}.`,
   ].join('\n');
 }

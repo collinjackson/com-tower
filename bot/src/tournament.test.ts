@@ -47,6 +47,8 @@ test('the DM: join link, password, map, tier, COs, first player; the banned name
     'Rules: High Funds (2,000 per property), no fog, CO powers on.',
   ].join('\n'));
   assert.ok(b.text.includes('ann moves first.'));
+  const open = plan({ ...ready, first: null as any }, new Map([['ann', 'u1']]), []).sends[0];
+  assert.ok(open.text.includes('Take either seat: the first seat moves first.'));
   for (const s of p.sends) assert.ok(clean(s.text));
 });
 
@@ -81,6 +83,7 @@ test('COs: a tier holding the banned name is written as "any Tn CO"', () => {
   assert.equal(cosText({ T4: ['Adder', 'Fl' + 'ak'] }), 'any T4 CO');
   assert.equal(cosText({ T1: ['Hawke'], T2: ['Max'], T3: ['Andy'] }), 'Hawke, Max or Andy');
   assert.equal(cosText({}), 'see the tournament page');
+  assert.equal(cosText({ T2: [], T3: [], T4: [] }, 'hf'), 'T2 or lower on the High Funds tier list (see the tournament page)');
 });
 
 test('logs mask links and the password', () => {
