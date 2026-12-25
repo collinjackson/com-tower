@@ -23,7 +23,7 @@
  */
 import type { PlayerStats, TurnStats } from './stats.js';
 
-export type Format = 'reel' | 'odds' | 'card' | 'board' | 'text';
+export type Format = 'reel' | 'odds' | 'card' | 'board' | 'news' | 'text';
 
 export const WEIGHTS = {
   /** Below this, a ping goes out as text only (a reel of captures alone scores about 22, so a run
@@ -107,6 +107,10 @@ export const WEIGHTS = {
     staleAfter: 4,
     stale: 12,
   },
+  /** Council and alliance news (news.ts), in a game that has any. A quiet reel scores about 22 at most
+   *  and a real battle 35 or more: a betrayal or a passed law beats the first, never the second. The
+   *  rest only takes the place of a text ping. */
+  news: { betrayal: 34, break: 31, passed: 32, vote: 19, power: 18, pacts: 16 },
   variety: {
     /** Taken off a format for each ping in a row it was just sent (up to three). */
     repeat: 8,
@@ -147,6 +151,8 @@ export type PickInput = {
   odds?: { chances: Record<string, number>; points: number } | null;
   /** The reel service's score for the turns this ping covers (the best of them). null: no reel to show. */
   reel?: { top: number; kill?: boolean } | null;
+  /** The best council or alliance news this chat hasn't seen (news.ts). */
+  news?: keyof typeof WEIGHTS.news | null;
   /** Units built since the last ping, all sides (from the turns' actions or the unit count). */
   builds?: number;
   /** The formats the caller can send (default all): the others score 0. */
@@ -418,6 +424,7 @@ export function pick(input: PickInput, mem: PickMemory = emptyMemory(), w: Weigh
     { format: 'odds', raw: odds.score, why: odds.why },
     { format: 'card', raw: card.score, why: card.why },
     { format: 'board', raw: board.score, why: board.why },
+    { format: 'news', raw: input.news ? w.news[input.news] : 0, why: input.news ?? 'no news' },
     { format: 'text', raw: w.textFloor, why: 'the floor' },
   ];
   const run = (f: Format) => {
@@ -428,7 +435,7 @@ export function pick(input: PickInput, mem: PickMemory = emptyMemory(), w: Weigh
   const allowed = (f: Format) => f === 'text' || !input.formats || input.formats.includes(f);
   const candidates = raw.map((c) => (allowed(c.format) ? c : { ...c, raw: 0, why: 'not available' })).map((c) => ({
     ...c,
-    score: c.format === 'text' || c.raw >= w.variety.clearlyBest ? c.raw : Math.max(0, c.raw - w.variety.repeat * run(c.format)),
+    score: c.format === 'text' || c.format === 'news' || c.raw >= w.variety.clearlyBest ? c.raw : Math.max(0, c.raw - w.variety.repeat * run(c.format)),
   }));
   const best = candidates.reduce((a, b) => (b.score > a.score ? b : a));
   return { format: best.format, candidates, ...(best.format === 'card' ? { card: card.card } : {}) };

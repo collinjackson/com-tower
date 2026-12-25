@@ -23,9 +23,10 @@ import { fetchOdds, formatOdds, oddsChart, oddsConfig, ODDS_UNAVAILABLE } from '
 import { languageList, languageOf, languagesOf, parseLanguage } from './language.js';
 import { SendRetries, sameTurn } from './retry.js';
 import { describeNotify, namedKey, notifyMode, parseNotifyArg, reelSince, reelWanted, shouldPing, type NotifyMode, type TurnRef } from './notify-policy.js';
-import { oddsInput, pick as pickUpdate, remember as rememberPick, type BoardFacts, type Pick as PickResult, type PickInput } from './interest.js';
+import { oddsInput, pick as pickUpdate, remember as rememberPick, WEIGHTS, type BoardFacts, type Pick as PickResult, type PickInput } from './interest.js';
 import { describePick, describePings, loadMemory, loadSamples, parsePingsArg, pingsMode, roundBefore, sampleAt, SMART_FORMATS,
   statCardPng, storeMemory } from './smart-ping.js';
+import { fetchNews, lawsLink, loadNewsMemory, newsCardPng, newsItems, rememberNews, type NewsItem } from './news.js';
 import { parseBoardFacts } from './board-facts.js';
 import {
   authorized as tournamentAuthorized, claimsFromGroupGames, eventDocId, handleEvent as handleTournamentEvent, isOperator,
@@ -103,6 +104,8 @@ type RenderPayload = {
   imageFilename?: string;
   /** The stat the image charts ("income"), when the image is a smart ping's chart. */
   chart?: string;
+  /** Why a smart ping's chart was left out, for the log. */
+  noChart?: string;
 };
 
 // The chat platform this worker serves (MESSAGING_PLATFORM, default "signal"), and how it reaches
@@ -549,18 +552,26 @@ async function buildSmartMessage(
   if (!reelWanted(meta, !!reelConfig()) || !turn?.stats) return { payload: await buildMessage(gameId, meta, army, unit, co) };
   const now = turn.stats;
   const mem = loadMemory(gg.pickMemory, gameId);
-  const [base, samples, odds, score] = await Promise.all([
+  const [base, samples, odds, score, news] = await Promise.all([
     buildMessageBase(gameId, meta, army, unit, co, { avoid: mem.charts ?? [], fog: !!turn.board?.fog, highlight: meta.members ?? [] }),
     loadSamples(gameId),
     fetchOdds(gameId, oddsConfig(), fetch, 20000, true),
     fetchReelScore(gameId, { day: meta.day, players: meta.players?.length || undefined, since: meta.reelSince }),
+    fetchNews(gameId), // null without a news source, or when it has nothing on this game
   ]);
+  const newsMem = loadNewsMemory(gg.pickMemory, gameId);
+  let item: NewsItem | undefined;
+  try {
+    item = newsItems(news, now, newsMem).reduce<NewsItem | undefined>((a, b) => (a && WEIGHTS.news[a.topic] >= WEIGHTS.news[b.topic] ? a : b), undefined);
+  } catch (err) {
+    console.warn(`[news] nothing picked for game ${gameId}`, err); // the ping goes out without it
+  }
   const before = samples.filter((x) => x.day < now.day || (x.day === now.day && x.turnPlayerId !== now.turnPlayerId));
   const last = sampleAt(samples, gg.lastPing?.day, gg.lastPing?.awbwUsername) ?? before[before.length - 1];
   const input: PickInput = {
     now, last, round: roundBefore(samples, now), board: turn.board, odds: oddsInput(odds, now),
     reel: score && score !== NO_REEL ? { top: score.top, kill: score.kill } : null,
-    builds: score && score !== NO_REEL ? score.builds : 0, formats: SMART_FORMATS,
+    builds: score && score !== NO_REEL ? score.builds : 0, formats: SMART_FORMATS, news: item?.topic,
   };
   const p = pickUpdate(input, mem);
   console.log(`[smart] group ${gg.groupId.substring(0, 16)} game ${gameId} day ${now.day} ${meta.playerName ?? ''}: ${describePick(p)}`);
@@ -569,7 +580,13 @@ async function buildSmartMessage(
   const sent = (payload: RenderPayload, format: PickResult['format'], chart?: string) => {
     void track('turn alert', { game: gameId }, { kind: 'turn', video: format === 'reel' ? 'reel' : `smart ${chart ? 'chart' : format}`,
       ...(meta.reelSince ? { span: 'since last ping' } : {}) });
-    return { payload, memory: storeMemory(rememberPick(mem, { ...p, format }, input, chart), gameId) };
+    let seen = newsMem;
+    try {
+      seen = rememberNews(newsMem, news, now, format === 'news' ? item : undefined);
+    } catch (err) {
+      console.warn(`[news] memory for game ${gameId} kept as it was`, err);
+    }
+    return { payload, memory: { ...storeMemory(rememberPick(mem, { ...p, format }, input, chart), gameId), ...(Object.keys(seen).length ? { news: seen } : {}) } };
   };
   if (p.format === 'reel' && score && score !== NO_REEL) {
     const r = await reelWithMemory(gameId, { ...meta, reelUpto: score.turn });
@@ -593,12 +610,21 @@ async function buildSmartMessage(
         imageData: png.toString('base64'), imageContentType: 'image/png', imageFilename: `stats-${gameId}.png` }, 'card');
     }
   }
+  if (p.format === 'news' && item && news) {
+    const png = await newsCardPng(item.card, `Day ${now.day}${meta.gameName ? ` · ${meta.gameName}` : ''}`, renderUrl);
+    if (png) {
+      const laws = await lawsLink(item, news);
+      return sent({ ...textOnly, text: laws ? `${link}\nLaws: ${laws}` : link, fallbackText: base.text,
+        imageData: png.toString('base64'), imageContentType: 'image/png', imageFilename: `news-${gameId}.png` }, 'news');
+    }
+  }
   // Plain text it is, whether nothing stood out or the picture that did failed: with a chart of how
   // the game is going, when the render had one worth showing (never the hologram, which says nothing).
   if (base.chart && base.imageData) {
     console.log(`[smart] chart for game ${gameId}: ${base.chart}`);
     return sent(base, 'text', base.chart);
   }
+  console.log(`[smart] no chart for game ${gameId}: ${base.noChart ?? 'the render failed'}`);
   return sent(textOnly, 'text');
 }
 
@@ -691,6 +717,7 @@ async function buildMessageBase(
             imageContentType: data.imageContentType || undefined,
             imageFilename: data.imageFilename || undefined,
             chart: data.chart || undefined,
+            noChart: chart && !data.chart ? String(data.imageSkipReason || 'unknown') : undefined,
           };
         }
         throw new Error('Render returned no text');

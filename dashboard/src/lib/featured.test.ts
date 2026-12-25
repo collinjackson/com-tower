@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseChartAsk, pickForAsk, pickMetric, swing } from './featured.ts';
+import { parseChartAsk, pickForAsk, pickMetric, swing, whyNoChart } from './featured.ts';
 import { buildFeaturedGif, crowdRows } from './featured-chart.ts';
 import type { Series } from './turn-series.ts';
 
@@ -81,4 +81,19 @@ test('a crowded chart names the chat\'s players and the leaders, and tells same-
   assert.deepEqual(rows.slice(0, 3).map((r) => [r.rank, r.name, r.sub]), [[1, 'Army 0', 'Bot'], [1, 'Army 2', 'Bot'], [3, 'Army 1', 'Bot']]);
   const gif = await buildFeaturedGif({ series, title: 'Income', isMoney: true, steps: 3, hold: 1, highlight: ['Ann'] });
   assert.deepEqual([gif.width, gif.height, gif.frames], [640, 640, 4]);
+});
+
+test('everyone grew alike: no chart on day 2, the growth from day 3, and the reason is told', () => {
+  const ask = { avoid: [], fog: false, highlight: [] };
+  // Two players 1000 apart, both gaining `gain` each day; one point a day each.
+  const race = (days: number, gain: number, gap = 1000) => ({ armyValue: [0, gap].map((g, i) => ({ key: String(i), label: 'p', points: Array.from({ length: days * 2 }, (_, k) => ({
+    day: 1 + Math.floor(k / 2), turn: (k % 2) / 2, value: 5000 + g + gain * Math.floor(k / 2) })) })) });
+  assert.equal(pickForAsk(race(2, 5000), ask), null);
+  assert.equal(whyNoChart(race(2, 5000), ask), 'the gap between first and last is the same as a round ago');
+  assert.equal(pickForAsk(race(3, 5000), ask), 'armyValue');
+  assert.equal(pickForAsk(race(3, 100), ask), null); // hardly grew
+  assert.equal(pickForAsk(race(3, 5000, 0), ask), null); // one line on top of the other
+  assert.equal(pickForAsk(race(3, 5000), { ...ask, avoid: ['armyValue'] }), null); // just shown
+  assert.equal(whyNoChart(race(3, 5000), { ...ask, fog: true }), 'no turns recorded');
+  assert.equal(whyNoChart(race(1, 5000), ask), 'less than a full round recorded');
 });

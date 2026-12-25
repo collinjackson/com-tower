@@ -77,6 +77,9 @@ Copy `dashboard/.env.local.example` to `.env.local` and fill in values.
 | `STRATEGY_NOTE_URL` | optional | A strategy service: turn pings carry its note on the position, and `/odds` asks it for win chances (at the same URL with `/note` changed to `/odds`) |
 | `STRATEGY_NOTE_TOKEN` | optional | Bearer token sent to the strategy service |
 | `STRATEGY_ODDS_URL` | optional | The `/odds` endpoint, when it isn't beside `STRATEGY_NOTE_URL` |
+| `NEWS_PACTS_URL` | optional | Alliance news for `/pings smart` (see [Council and alliance news](#council-and-alliance-news-optional)). Unset: none |
+| `NEWS_COUNCIL_URL` | optional | The same source's laws and votes |
+| `NEWS_LAWS_LINK` | optional | A page to link beside council news, once a game has a law and the page answers |
 | `POSTHOG_KEY` | optional | Your PostHog project key: usage counts go to your PostHog (README "Analytics"). Unset: none are sent |
 | `POSTHOG_HOST` | optional | PostHog's ingest host (default `https://us.i.posthog.com`; EU: `https://eu.i.posthog.com`) |
 | `ANALYTICS_SALT` | optional | Salt for the hashed group ids (default: the key) |
@@ -341,6 +344,28 @@ without the probe is treated as having nothing on file.
 [libaw](https://github.com/collinjackson/libaw) has the pieces for a basic service: an AWBW
 replay checker that turns a turn into a storyboard, and a browser replay player with a camera that
 follows the action and ghost input, which its `web/capture.mjs` records to a GIF.
+
+
+### Council and alliance news (optional)
+
+In a game whose bots make pacts, propose laws and vote in public, a quiet `/pings smart` ping can show
+a law passed or broken with its vote, who holds the voting power, or the pacts as a grid
+(`bot/src/news.ts`). Point `NEWS_PACTS_URL` and `NEWS_COUNCIL_URL` at any service that answers:
+
+```
+GET $NEWS_PACTS_URL?games=1   -> {"games": [{"game": 1766972}]}
+GET $NEWS_PACTS_URL?game=1766972
+-> {"game": 1766972, "entries": [
+     {"seq": 1, "day": 2, "event": "pacts", "pid": 11, "name": "Andy", "co": "Andy", "pacts": [{"pid": 12, "name": "Nell"}]},
+     {"seq": 2, "day": 5, "event": "betrayal", "pid": 12, "name": "Nell", "co": "Nell", "victims": [{"pid": 11, "name": "Andy"}]}]}
+GET $NEWS_COUNCIL_URL?game=1766972   -> {"format": 1, "rules": {...}, "laws": [...], "proposals": [...]}, or {"none": true}
+```
+
+`pid` is AWBW's player id. A `pacts` entry is that player's whole list of promises, replacing the one
+before; two that promise each other have a two-way pact. The bot asks for a game only when it is on the
+`?games=1` list, and sends nothing else: no chat, member or message, and no id of a game the service
+doesn't list. Each answer is kept a minute and waited for 2.5 seconds; without one the ping goes out as
+usual. Names and titles are drawn into the picture as plain text and never become message text.
 
 ## Verify it works
 

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { holoGlow } from '@/lib/armies';
 import { getAdminDb, adminAvailable } from '@/lib/firebase-admin';
-import { FEATURED_LABELS, FEATURED_METRICS, parseChartAsk, pickForAsk, pickMetric, type ChartAsk, type FeaturedMetric } from '@/lib/featured';
+import { FEATURED_LABELS, FEATURED_METRICS, parseChartAsk, pickForAsk, pickMetric, whyNoChart, type ChartAsk, type FeaturedMetric } from '@/lib/featured';
 import { buildFeaturedGif, spriteFrames, spriteUrl } from '@/lib/featured-chart';
 import { samplesToSeries, settledSamples, type Series, type TurnSampleDoc } from '@/lib/turn-series';
 import type { Image } from '@napi-rs/canvas';
@@ -59,8 +59,8 @@ function holoGrain(w: number, h: number, [gr, gg, gb]: [number, number, number])
  *  misleads); the ping then keeps its hologram. Best-effort.
  *  With `ask` (a smart ping, which may drop the image) the chat remembers its own charts, so the
  *  game's lastFeaturedMetric is neither read nor written. */
-async function featuredChart(gameId: string, day?: number, ask?: ChartAsk | null): Promise<{ data: Buffer; metric: FeaturedMetric } | null> {
-  if (!adminAvailable) return null;
+async function featuredChart(gameId: string, day?: number, ask?: ChartAsk | null): Promise<{ data: Buffer; metric: FeaturedMetric } | { skip: string }> {
+  if (!adminAvailable) return { skip: 'no database' };
   const db = getAdminDb();
   const gameRef = db.collection('games').doc(gameId);
   const [snap, game] = await Promise.all([
@@ -70,12 +70,12 @@ async function featuredChart(gameId: string, day?: number, ask?: ChartAsk | null
   const docs = settledSamples(snap.docs.map((d) => d.data() as TurnSampleDoc));
   // Stale data makes a misleading chart: without a sample from the ping's day, send none.
   const latest = Math.max(-Infinity, ...docs.map((d) => d.day!));
-  if (day && latest < day) return null;
+  if (day && latest < day) return { skip: 'no sample from this day' };
   const byMetric: Partial<Record<FeaturedMetric, Series[]>> = {};
   for (const m of FEATURED_METRICS) byMetric[m] = samplesToSeries(docs, m);
   const previous = (game.data() as { lastFeaturedMetric?: string } | undefined)?.lastFeaturedMetric;
   const metric = ask ? pickForAsk(byMetric, ask) : pickMetric(byMetric, previous);
-  if (!metric) return null;
+  if (!metric) return { skip: ask ? whyNoChart(byMetric, ask) : 'no-chart-yet' };
   const series = byMetric[metric]!;
   const sprites = new Map<string, Image[]>();
   await Promise.all(
@@ -153,14 +153,14 @@ export async function POST(req: NextRequest) {
     if (enableFun && gameId) {
       try {
         const chart = await featuredChart(gameId, typeof day === 'number' ? day : undefined, ask);
-        if (chart) {
+        if ('data' in chart) {
           imageData = chart.data.toString('base64');
           imageContentType = 'image/gif';
           imageFilename = `${chart.metric}.gif`;
           imageSkipReason = null;
           chartMetric = chart.metric;
         } else if (ask) {
-          imageSkipReason = 'no-chart-yet';
+          imageSkipReason = chart.skip;
         }
       } catch (err) {
         console.warn(`Featured chart failed for game ${gameId} (falling back to the hologram)`, err);

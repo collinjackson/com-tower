@@ -99,4 +99,4 @@ export async function statCardPng(card: NonNullable<PickResult['card']>, title: 
 }
 
 /** Formats this worker can send now (the board still needs a renderer it doesn't have yet). */
-export const SMART_FORMATS: Format[] = ['reel', 'odds', 'card', 'text'];
+export const SMART_FORMATS: Format[] = ['reel', 'odds', 'card', 'news', 'text'];

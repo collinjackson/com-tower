@@ -62,7 +62,32 @@ export function pickForAsk(byMetric: Partial<Record<FeaturedMetric, Series[]>>, 
       most = w;
     }
   }
-  return best ?? (ask.avoid.length > 1 ? pickForAsk(byMetric, { ...ask, avoid: ask.avoid.slice(-1) }) : null);
+  if (best) return best;
+  if (ask.avoid.length > 1) return pickForAsk(byMetric, { ...ask, avoid: ask.avoid.slice(-1) });
+  return FEATURED_METRICS.find((m) => !ask.avoid.includes(m) && !hidden(ask, m) && grown(byMetric[m])) ?? null;
+}
+
+const hidden = (ask: ChartAsk, m: FeaturedMetric) => ask.fog && (m === 'armyValue' || m === 'unitCount');
+
+/** Everyone grew alike, so the race didn't move, but the chart still shows how far apart they are: from
+ *  day 3, when the lines cover two days, differ, and somebody's has gone up by a fifth in a round. */
+function grown(s: Series[] | undefined): boolean {
+  if (!s?.length || !fullRound(s) || s.some((x) => x.points.length < 3)) return false;
+  const lasts = s.map((x) => x.points[x.points.length - 1]);
+  if (Math.max(...lasts.map((p) => p.day)) < 3 || new Set(lasts.map((p) => p.value)).size < 2) return false;
+  return s.some((x, i) => {
+    const then = [...x.points].reverse().find((p) => p.day + p.turn <= lasts[i].day + lasts[i].turn - 1 + 1e-6);
+    return !!then && lasts[i].value >= 1.2 * Math.max(1, then.value);
+  });
+}
+
+/** Why pickForAsk found nothing, for the worker's log. */
+export function whyNoChart(byMetric: Partial<Record<FeaturedMetric, Series[]>>, ask: ChartAsk): string {
+  const open = FEATURED_METRICS.filter((m) => byMetric[m]?.length && !hidden(ask, m));
+  if (!open.length) return 'no turns recorded';
+  if (!open.some((m) => fullRound(byMetric[m]!))) return 'less than a full round recorded';
+  const moved = open.filter((m) => swing(byMetric[m]!) > 0);
+  return moved.length ? `only ${moved.join(', ')} moved, just charted` : 'the gap between first and last is the same as a round ago';
 }
 
 /** The metric to feature: the biggest swing, never `previous` again (rotation), and null when
