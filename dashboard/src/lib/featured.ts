@@ -30,6 +30,41 @@ export function swing(series: Series[], minPoints = 3): number {
   return Math.abs(spread(0) - spread(back)) / top;
 }
 
+/** Whether the series cover a whole round: until then some players have moved and others haven't,
+ *  so a chart compares nothing. */
+export function fullRound(series: Series[]): boolean {
+  const at = series.flatMap((s) => s.points.map((p) => p.day + p.turn));
+  return at.length > 0 && Math.max(...at) - Math.min(...at) >= 1 - 1e-6;
+}
+
+/** What a smart ping asks of its chart: `avoid` is the stats this chat's last charts showed, and
+ *  `fog` leaves out what a spectator's page hides (units, and the army value they add up to). */
+export type ChartAsk = { avoid: string[]; fog: boolean; highlight: string[] };
+
+export function parseChartAsk(raw: unknown): ChartAsk | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const names = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 32) : []);
+  return { avoid: names(r.avoid), fog: r.fog === true, highlight: names(r.highlight) };
+}
+
+/** The stat for a smart ping's chart: the biggest swing among those the chat hasn't just seen (if
+ *  only an earlier one moved, that one, but never the latest again). Null (the ping stays text) before a full round is recorded, or when nothing it could show has moved. */
+export function pickForAsk(byMetric: Partial<Record<FeaturedMetric, Series[]>>, ask: ChartAsk): FeaturedMetric | null {
+  let best: FeaturedMetric | null = null;
+  let most = 0;
+  for (const m of FEATURED_METRICS) {
+    const s = byMetric[m];
+    if (!s?.length || ask.avoid.includes(m) || (ask.fog && (m === 'armyValue' || m === 'unitCount')) || !fullRound(s)) continue;
+    const w = swing(s);
+    if (w > most) {
+      best = m;
+      most = w;
+    }
+  }
+  return best ?? (ask.avoid.length > 1 ? pickForAsk(byMetric, { ...ask, avoid: ask.avoid.slice(-1) }) : null);
+}
+
 /** The metric to feature: the biggest swing, never `previous` again (rotation), and null when
  *  no metric has enough history yet (the ping keeps its hologram instead). */
 export function pickMetric(

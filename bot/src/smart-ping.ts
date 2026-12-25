@@ -22,19 +22,21 @@ export function parsePingsArg(arg: string | undefined): PingsMode | 'bad' | unde
 
 export function describePings(mode: PingsMode): string {
   return mode === 'smart'
-    ? 'Turn pings: smart. Each ping shows what changed most: the turn\'s reel, the odds chart, a stat card, or just text. (/pings reel for a reel every time)'
+    ? 'Turn pings: smart. Each ping shows what changed most: the turn\'s reel, the odds chart, a stat card, or text with a chart of the game so far. (/pings reel for a reel every time)'
     : 'Turn pings: a reel every time (with /fun on). (/pings smart to show whatever changed most: reel, odds chart or a stat card)';
 }
 
 /** The chat's memory for this game (a new game starts fresh). */
 export type StoredMemory = PickMemory & { gameId?: string };
 export function memoryFor(stored: StoredMemory | undefined, gameId: string): PickMemory {
-  return stored && stored.gameId === gameId ? { recent: stored.recent ?? [], lastChart: stored.lastChart, facts: stored.facts ?? [] }
+  return stored && stored.gameId === gameId ? { recent: stored.recent ?? [], lastChart: stored.lastChart, facts: stored.facts ?? [],
+      ...(stored.charts?.length ? { charts: stored.charts } : {}) }
     : { recent: [], facts: [] };
 }
 /** Firestore can't hold nested arrays: card facts are stored as joined strings. */
 export function storeMemory(m: PickMemory, gameId: string): Record<string, unknown> {
-  return { gameId, recent: m.recent, ...(m.lastChart ? { lastChart: m.lastChart } : {}), facts: m.facts.map((f) => f.join('|')) };
+  return { gameId, recent: m.recent, ...(m.lastChart ? { lastChart: m.lastChart } : {}), facts: m.facts.map((f) => f.join('|')),
+    ...(m.charts?.length ? { charts: m.charts } : {}) };
 }
 export function loadMemory(raw: any, gameId: string): PickMemory {
   const m = memoryFor(raw, gameId);

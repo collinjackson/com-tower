@@ -101,6 +101,8 @@ type RenderPayload = {
   imageData?: string;
   imageContentType?: string;
   imageFilename?: string;
+  /** The stat the image charts ("income"), when the image is a smart ping's chart. */
+  chart?: string;
 };
 
 // The chat platform this worker serves (MESSAGING_PLATFORM, default "signal"), and how it reaches
@@ -532,7 +534,8 @@ async function reelWithMemory(gameId: string, meta: NextTurnMeta, fresh = false)
  *  chat's last ping, the reel only when it is the best of them. Its inputs cost no AWBW requests:
  *  the turn samples Com Tower stores anyway, the page this turn already read (`turn`), the odds
  *  service (which reuses the page the strategy note fetched) and the reel service's score, which
- *  records nothing (no captions, no Chrome) unless the reel is picked. Returns the chat's memory to
+ *  records nothing (no captions, no Chrome) unless the reel is picked. A ping that ends as text
+ *  carries the featured chart when there is one. Returns the chat's memory to
  *  store once the ping is sent. */
 async function buildSmartMessage(
   gameId: string,
@@ -545,8 +548,9 @@ async function buildSmartMessage(
 ): Promise<{ payload: RenderPayload; memory?: Record<string, unknown> }> {
   if (!reelWanted(meta, !!reelConfig()) || !turn?.stats) return { payload: await buildMessage(gameId, meta, army, unit, co) };
   const now = turn.stats;
+  const mem = loadMemory(gg.pickMemory, gameId);
   const [base, samples, odds, score] = await Promise.all([
-    buildMessageBase(gameId, meta, army, unit, co),
+    buildMessageBase(gameId, meta, army, unit, co, { avoid: mem.charts ?? [], fog: !!turn.board?.fog, highlight: meta.members ?? [] }),
     loadSamples(gameId),
     fetchOdds(gameId, oddsConfig(), fetch, 20000, true),
     fetchReelScore(gameId, { day: meta.day, players: meta.players?.length || undefined, since: meta.reelSince }),
@@ -558,15 +562,14 @@ async function buildSmartMessage(
     reel: score && score !== NO_REEL ? { top: score.top, kill: score.kill } : null,
     builds: score && score !== NO_REEL ? score.builds : 0, formats: SMART_FORMATS,
   };
-  const mem = loadMemory(gg.pickMemory, gameId);
   const p = pickUpdate(input, mem);
   console.log(`[smart] group ${gg.groupId.substring(0, 16)} game ${gameId} day ${now.day} ${meta.playerName ?? ''}: ${describePick(p)}`);
   const link = gameLink(gameId);
   const textOnly: RenderPayload = { ...base, imageUrl: undefined, imageData: undefined, imageContentType: undefined, imageFilename: undefined };
-  const sent = (payload: RenderPayload, format: PickResult['format']) => {
-    void track('turn alert', { game: gameId }, { kind: 'turn', video: format === 'reel' ? 'reel' : `smart ${format}`,
+  const sent = (payload: RenderPayload, format: PickResult['format'], chart?: string) => {
+    void track('turn alert', { game: gameId }, { kind: 'turn', video: format === 'reel' ? 'reel' : `smart ${chart ? 'chart' : format}`,
       ...(meta.reelSince ? { span: 'since last ping' } : {}) });
-    return { payload, memory: storeMemory(rememberPick(mem, { ...p, format }, input), gameId) };
+    return { payload, memory: storeMemory(rememberPick(mem, { ...p, format }, input, chart), gameId) };
   };
   if (p.format === 'reel' && score && score !== NO_REEL) {
     const r = await reelWithMemory(gameId, { ...meta, reelUpto: score.turn });
@@ -590,6 +593,12 @@ async function buildSmartMessage(
         imageData: png.toString('base64'), imageContentType: 'image/png', imageFilename: `stats-${gameId}.png` }, 'card');
     }
   }
+  // Plain text it is, whether nothing stood out or the picture that did failed: with a chart of how
+  // the game is going, when the render had one worth showing (never the hologram, which says nothing).
+  if (base.chart && base.imageData) {
+    console.log(`[smart] chart for game ${gameId}: ${base.chart}`);
+    return sent(base, 'text', base.chart);
+  }
   return sent(textOnly, 'text');
 }
 
@@ -608,7 +617,9 @@ async function buildMessageBase(
   meta: NextTurnMeta,
   army?: { code?: string; name?: string },
   unit?: { name: string },
-  co?: { name?: string; imageUrl?: string }
+  co?: { name?: string; imageUrl?: string },
+  /** Ask for a chart or no image (smart pings), and which: the render's ChartAsk. */
+  chart?: { avoid: string[]; fog: boolean; highlight: string[] }
 ): Promise<RenderPayload> {
   const link = gameLink(gameId);
   const gameName = meta.gameName || `Game ${gameId}`;
@@ -650,6 +661,7 @@ async function buildMessageBase(
           army: enableFun && army?.code ? army : undefined,
           unit: enableFun && unit ? unit : undefined,
           co: enableFun && co ? co : undefined,
+          chart: enableFun ? chart : undefined,
           reminderElapsed: enableFun && meta.reminderElapsed ? meta.reminderElapsed : undefined,
         }),
       });
@@ -659,7 +671,7 @@ async function buildMessageBase(
           throw new Error(typeof data.error === 'string' ? data.error : JSON.stringify(data.error));
         }
         if (data?.text) {
-          if (enableFun && !data.imageData) {
+          if (enableFun && !data.imageData && !chart) {
             console.warn(
               `Render returned no image for game ${gameId}${data.imageSkipReason ? ` (reason: ${data.imageSkipReason})` : ''}`
             );
@@ -678,6 +690,7 @@ async function buildMessageBase(
             imageData: data.imageData || undefined,
             imageContentType: data.imageContentType || undefined,
             imageFilename: data.imageFilename || undefined,
+            chart: data.chart || undefined,
           };
         }
         throw new Error('Render returned no text');

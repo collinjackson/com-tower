@@ -7,6 +7,8 @@ export type Series = {
   key: string;
   label: string;
   army?: string;
+  /** The army's name ("Jade Sun"): what tells apart seats that share an AWBW name, such as bots. */
+  country?: string;
   eliminated?: boolean;
   points: Sample[];
 };
@@ -102,6 +104,7 @@ export function samplesToSeries(docs: TurnSampleDoc[], metric: string): Series[]
           key: pid,
           label: String(p.username || pid),
           army: (p.countryCode as string) || undefined,
+          ...(p.countryName ? { country: String(p.countryName) } : {}),
           eliminated: false,
           points: [],
         };

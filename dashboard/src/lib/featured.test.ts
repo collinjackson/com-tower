@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickMetric, swing } from './featured.ts';
-import { buildFeaturedGif } from './featured-chart.ts';
+import { parseChartAsk, pickForAsk, pickMetric, swing } from './featured.ts';
+import { buildFeaturedGif, crowdRows } from './featured-chart.ts';
 import type { Series } from './turn-series.ts';
 
 const line = (key: string, values: number[], army = 'os'): Series => ({
@@ -40,4 +40,45 @@ test('the featured chart is an animated GIF that holds its last frame', async ()
   });
   assert.equal(gif.frames, 6);
   assert.equal(gif.data.subarray(0, 6).toString('latin1'), 'GIF89a');
+});
+
+const ask = (avoid: string[] = [], fog = false) => ({ avoid, fog, highlight: [] });
+
+test('a smart ping charts what moved, not what the chat just saw', () => {
+  const byMetric = {
+    armyValue: [line('a', [50, 60, 100]), line('b', [50, 50, 60])], // 0.4
+    unitCount: [line('a', [5, 5, 6]), line('b', [5, 5, 5])], // ~0.17
+    properties: [line('a', [10, 10, 10]), line('b', [10, 10, 10])], // still
+  };
+  assert.equal(pickForAsk(byMetric, ask()), 'armyValue');
+  assert.equal(pickForAsk(byMetric, ask(['armyValue'])), 'unitCount');
+  assert.equal(pickForAsk(byMetric, ask(['unitCount', 'armyValue'])), 'unitCount', 'nothing else moved: the older one again');
+  assert.equal(pickForAsk({ armyValue: byMetric.armyValue }, ask(['armyValue'])), null, 'never the latest chart again');
+  assert.equal(pickForAsk(byMetric, ask([], true)), null, 'fog hides armies, and properties are flat');
+});
+
+test('a smart ping has no chart before every player has moved', () => {
+  const crowd = Array.from({ length: 16 }, (_, k) => ({ key: `p${k}`, label: 'Bot',
+    points: Array.from({ length: 5 }, (_, i) => ({ day: 1, turn: i / 16, value: k ? 0 : i })) }));
+  assert.equal(pickForAsk({ armyValue: crowd }, ask()), null);
+});
+
+test('the chart request is read defensively', () => {
+  assert.equal(parseChartAsk(undefined), null);
+  assert.deepEqual(parseChartAsk({ avoid: ['income', 3], fog: 'yes' }), { avoid: ['income'], fog: false, highlight: [] });
+});
+
+test('a crowded chart names the chat\'s players and the leaders, and tells same-named bots apart by army', async () => {
+  const series: Series[] = Array.from({ length: 16 }, (_, k) => ({
+    ...line(`p${k}`, [1, 2, 20 - k]),
+    label: k === 15 ? 'Ann' : k === 14 ? 'Bo' : 'Bot',
+    country: `Army ${k}`,
+  }));
+  series[2].points[2].value = 20; // level with the leader
+  const rows = crowdRows(series, ['ann', 'BO']);
+  assert.equal(rows.length, 8);
+  assert.deepEqual(rows.slice(-2).map((r) => [r.rank, r.name, r.sub]), [[15, 'Bo', 'Army 14'], [16, 'Ann', 'Army 15']]);
+  assert.deepEqual(rows.slice(0, 3).map((r) => [r.rank, r.name, r.sub]), [[1, 'Army 0', 'Bot'], [1, 'Army 2', 'Bot'], [3, 'Army 1', 'Bot']]);
+  const gif = await buildFeaturedGif({ series, title: 'Income', isMoney: true, steps: 3, hold: 1, highlight: ['Ann'] });
+  assert.deepEqual([gif.width, gif.height, gif.frames], [640, 640, 4]);
 });

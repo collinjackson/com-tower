@@ -160,6 +160,8 @@ export type PickMemory = {
   lastChart?: Record<string, number>;
   /** Card fact keys shown, one entry per ping (empty for pings without a card), newest last. */
   facts: string[][];
+  /** The stats charted on this chat's latest text pings (at most 2), newest last. */
+  charts?: string[];
 };
 
 export const emptyMemory = (): PickMemory => ({ recent: [], facts: [] });
@@ -432,11 +434,16 @@ export function pick(input: PickInput, mem: PickMemory = emptyMemory(), w: Weigh
   return { format: best.format, candidates, ...(best.format === 'card' ? { card: card.card } : {}) };
 }
 
-/** The chat's memory after sending `p`. */
-export function remember(mem: PickMemory, p: Pick, input: PickInput): PickMemory {
+/** The chat's memory after sending `p`; `chart` is the stat charted when a text ping carried a chart.
+ *  It stays a "text" ping to the picker, so the charts change nothing about later picks. A ping
+ *  without a chart frees the oldest stat to be charted again. */
+export function remember(mem: PickMemory, p: Pick, input: PickInput, chart?: string): PickMemory {
+  const seen = mem.charts ?? [];
+  const charts = chart ? [...seen, chart].slice(-2) : seen.slice(1);
   return {
     recent: [...mem.recent, p.format].slice(-8),
     lastChart: p.format === 'odds' && input.odds ? { ...input.odds.chances } : mem.lastChart,
     facts: [...mem.facts, p.format === 'card' && p.card ? p.card.facts.map((f) => f.key) : []].slice(-12),
+    ...(charts.length ? { charts } : {}),
   };
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadMemory, parsePingsArg, pingsMode, roundBefore, sampleAt, storeMemory } from './smart-ping.ts';
-import { oddsInput } from './interest.ts';
+import { emptyMemory, oddsInput, pick, remember } from './interest.ts';
 import { parseBoardFacts } from './board-facts.ts';
 import type { TurnStats } from './stats.ts';
 
@@ -51,4 +51,18 @@ test('board facts from a game page: neutral count and an HQ under capture', () =
     '',
   ].join('\n');
   assert.deepEqual(parseBoardFacts(html), { neutral: 1, total: 2, hqCaptures: [{ owner: 'Bo', by: 'Ann', left: 13, hp: 7 }], fog: false });
+});
+
+test('a chart on a text ping: remembered per chat, two at most, and never felt by the picker', () => {
+  const input = { now: s(4, '1') };
+  const p = pick(input);
+  assert.equal(p.format, 'text');
+  const one = remember(emptyMemory(), p, input, 'income');
+  assert.deepEqual([one.recent, one.charts], [['text'], ['income']]);
+  assert.deepEqual(loadMemory(storeMemory(one, '42'), '42').charts, ['income']);
+  assert.equal(loadMemory(storeMemory(one, '42'), '43').charts, undefined);
+  const three = remember(remember(one, p, input, 'armyValue'), p, input, 'properties');
+  assert.deepEqual(three.charts, ['armyValue', 'properties']);
+  assert.deepEqual(remember(three, p, input).charts, ['properties'], 'a ping without a chart frees the oldest');
+  assert.deepEqual(pick(input, three).candidates, pick(input, { ...three, charts: undefined }).candidates);
 });

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { holoGlow } from '@/lib/armies';
 import { getAdminDb, adminAvailable } from '@/lib/firebase-admin';
-import { FEATURED_LABELS, FEATURED_METRICS, pickMetric, type FeaturedMetric } from '@/lib/featured';
+import { FEATURED_LABELS, FEATURED_METRICS, parseChartAsk, pickForAsk, pickMetric, type ChartAsk, type FeaturedMetric } from '@/lib/featured';
 import { buildFeaturedGif, spriteFrames, spriteUrl } from '@/lib/featured-chart';
 import { samplesToSeries, settledSamples, type Series, type TurnSampleDoc } from '@/lib/turn-series';
 import type { Image } from '@napi-rs/canvas';
@@ -56,8 +56,10 @@ function holoGrain(w: number, h: number, [gr, gg, gb]: [number, number, number])
 /** The turn ping's featured chart: the stat that moved most over the last round (never the one
  *  featured last time), as an animated GIF with each player's soldier riding their line. Null
  *  until a game has a few recorded turns, or when none is from the ping's day (a stale chart
- *  misleads); the ping then keeps its hologram. Best-effort. */
-async function featuredChart(gameId: string, day?: number): Promise<{ data: Buffer; metric: FeaturedMetric } | null> {
+ *  misleads); the ping then keeps its hologram. Best-effort.
+ *  With `ask` (a smart ping, which may drop the image) the chat remembers its own charts, so the
+ *  game's lastFeaturedMetric is neither read nor written. */
+async function featuredChart(gameId: string, day?: number, ask?: ChartAsk | null): Promise<{ data: Buffer; metric: FeaturedMetric } | null> {
   if (!adminAvailable) return null;
   const db = getAdminDb();
   const gameRef = db.collection('games').doc(gameId);
@@ -72,7 +74,7 @@ async function featuredChart(gameId: string, day?: number): Promise<{ data: Buff
   const byMetric: Partial<Record<FeaturedMetric, Series[]>> = {};
   for (const m of FEATURED_METRICS) byMetric[m] = samplesToSeries(docs, m);
   const previous = (game.data() as { lastFeaturedMetric?: string } | undefined)?.lastFeaturedMetric;
-  const metric = pickMetric(byMetric, previous);
+  const metric = ask ? pickForAsk(byMetric, ask) : pickMetric(byMetric, previous);
   if (!metric) return null;
   const series = byMetric[metric]!;
   const sprites = new Map<string, Image[]>();
@@ -88,8 +90,9 @@ async function featuredChart(gameId: string, day?: number): Promise<{ data: Buff
     title: FEATURED_LABELS[metric],
     isMoney: metric === 'armyValue' || metric === 'income',
     sprites,
+    highlight: ask?.highlight,
   });
-  await gameRef.set({ lastFeaturedMetric: metric }, { merge: true });
+  if (!ask) await gameRef.set({ lastFeaturedMetric: metric }, { merge: true });
   return { data: gif.data, metric };
 }
 
@@ -111,6 +114,8 @@ export async function POST(req: NextRequest) {
     // Turn-reminder mode: how long the player has been sitting on their turn (e.g. "2d 4h").
     const reminderElapsed = typeof body.reminderElapsed === 'string' ? body.reminderElapsed.trim().slice(0, 20) : '';
     const isReminder = !!reminderElapsed;
+    // A smart ping's request: a chart or nothing (no hologram), naming the chart in the answer.
+    const ask = parseChartAsk(body.chart);
 
     if (!gameId || !link) {
       return NextResponse.json({ error: 'gameId and link required' }, { status: 400 });
@@ -143,21 +148,25 @@ export async function POST(req: NextRequest) {
         ? null
         : 'no-unit-and-no-co-portrait'
       : 'image-off';
+    let chartMetric: FeaturedMetric | null = null;
     // A chart of how the game is going comes first; the hologram is the fallback.
     if (enableFun && gameId) {
       try {
-        const chart = await featuredChart(gameId, typeof day === 'number' ? day : undefined);
+        const chart = await featuredChart(gameId, typeof day === 'number' ? day : undefined, ask);
         if (chart) {
           imageData = chart.data.toString('base64');
           imageContentType = 'image/gif';
           imageFilename = `${chart.metric}.gif`;
           imageSkipReason = null;
+          chartMetric = chart.metric;
+        } else if (ask) {
+          imageSkipReason = 'no-chart-yet';
         }
       } catch (err) {
         console.warn(`Featured chart failed for game ${gameId} (falling back to the hologram)`, err);
       }
     }
-    if (!imageData && enableFun && army.code && /^[a-z]{2,3}$/.test(army.code) && unitFile) {
+    if (!imageData && enableFun && !ask && army.code && /^[a-z]{2,3}$/.test(army.code) && unitFile) {
       try {
         const sharp = (await import('sharp')).default;
         const spriteUrl = `https://awbw.amarriner.com/terrain/ani/${army.code}${unitFile}.gif`;
@@ -213,14 +222,14 @@ export async function POST(req: NextRequest) {
         imageSkipReason = 'sprite-transform-error';
         console.error('Sprite attach failed (continuing text-only)', err);
       }
-    } else if (enableFun && unitFile && !imageData) {
+    } else if (enableFun && !ask && unitFile && !imageData) {
       imageSkipReason = 'missing-or-invalid-army-code';
     }
 
     // No unit to feature — holographize the player's CO portrait instead. Same
     // effect (desaturate -> faction-color glow -> scanlines + grain on a black
     // field); the color uses the army when known, else the default teal.
-    if (!imageData && enableFun && co.imageUrl) {
+    if (!imageData && enableFun && !ask && co.imageUrl) {
       try {
         const sharp = (await import('sharp')).default;
         const cres = await fetch(co.imageUrl);
@@ -258,7 +267,7 @@ export async function POST(req: NextRequest) {
         console.error('CO portrait attach failed (continuing text-only)', err);
       }
     }
-    if (enableFun && !imageData) {
+    if (enableFun && !ask && !imageData) {
       console.warn(`Render for game ${gameId}: no image attached (${imageSkipReason || 'unknown'})`);
     }
 
@@ -268,6 +277,7 @@ export async function POST(req: NextRequest) {
       imageData: imageData || undefined,
       imageContentType: imageContentType || undefined,
       imageFilename: imageFilename || undefined,
+      chart: chartMetric || undefined,
       imageSkipReason: imageSkipReason || undefined,
     });
   } catch (err) {
